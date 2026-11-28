@@ -1050,7 +1050,7 @@ export class ConversationRelayProvider extends VoiceProvider {
       return conversation.id as ConversationId;
     } catch (err) {
       this.logger.warn(
-        { err, call_sid: callSid, timed_out: controller.signal.aborted },
+        { ...errorLogFields(err), call_sid: callSid, timed_out: controller.signal.aborted },
         'Voice conversation pre-create failed, ConversationRelay will create it on the first communication'
       );
       return undefined;
