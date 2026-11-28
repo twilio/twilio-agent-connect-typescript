@@ -89,14 +89,6 @@ export class TwiMLBuilderConversationRelay extends TwiMLBuilderBase<Conversation
     );
   }
 
-  /** Merge every option layer into the options the TwiML is built from. */
-  public resolveOptions(
-    host: VoiceTwiMLOptionsConversationRelay | undefined,
-    perCall: VoiceTwiMLOptionsConversationRelay | undefined
-  ): VoiceTwiMLOptionsConversationRelay {
-    return this.buildTwimlOptions(host, perCall);
-  }
-
   /**
    * Build the TwiML XML from options already merged by {@link resolveOptions}.
    *
@@ -136,7 +128,7 @@ export class TwiMLBuilderConversationRelay extends TwiMLBuilderBase<Conversation
    * would let a higher-priority layer that didn't set actionUrl silently clobber
    * a lower layer that did.
    */
-  protected buildTwimlOptions(
+  public resolveOptions(
     host: VoiceTwiMLOptionsConversationRelay | undefined,
     perCall: VoiceTwiMLOptionsConversationRelay | undefined
   ): VoiceTwiMLOptionsConversationRelay {

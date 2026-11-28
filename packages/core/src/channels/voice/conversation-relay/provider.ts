@@ -1027,7 +1027,6 @@ export class ConversationRelayProvider extends VoiceProvider {
       return undefined;
     }
 
-    const startedAt = Date.now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), PRE_CREATE_TIMEOUT_MS);
     try {
@@ -1039,12 +1038,11 @@ export class ConversationRelayProvider extends VoiceProvider {
         undefined,
         { signal: controller.signal }
       );
-      this.logger.info(
+      this.logger.debug(
         {
           call_sid: callSid,
           conversation_id: conversation.id,
           reused,
-          create_ms: Date.now() - startedAt,
         },
         'Pre-created voice conversation'
       );
