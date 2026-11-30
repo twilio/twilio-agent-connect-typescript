@@ -201,7 +201,6 @@ describe('Relay-Only Mode', () => {
     it.each([
       ['inbound', '+15551112222'],
       ['outbound-api', '+15553334444'],
-      ['outbound-dial', '+15553334444'],
     ])('uses the customer address for a %s call', async (direction, expected) => {
       const connected = new Promise<void>(resolve => {
         voiceChannel.on('webSocketConnected', () => resolve());

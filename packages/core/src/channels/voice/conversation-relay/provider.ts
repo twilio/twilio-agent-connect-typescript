@@ -17,6 +17,7 @@ import {
   InterruptMessage,
   ProfileId,
   PromptMessage,
+  SetupMessage,
   TextTokenMessage,
   TwilioProviderCallbackResponse,
   TwiMLRequest,
@@ -131,6 +132,21 @@ export class ConversationRelayProvider extends VoiceProvider {
   }
 
   /**
+   * Whether TAC placed this call.
+   *
+   * TAC places outbound calls through the REST API, which Twilio reports as
+   * `outbound-api`. Every other direction is treated as inbound.
+   */
+  private static isOutbound(setup: SetupMessage): boolean {
+    return setup.direction === 'outbound-api';
+  }
+
+  /** Return the phone number of the remote caller/callee from the setup message. */
+  private static callerAddress(setup: SetupMessage): string {
+    return ConversationRelayProvider.isOutbound(setup) ? setup.to : setup.from;
+  }
+
+  /**
    * Poll Conversation Orchestrator for the conversation ConversationRelay
    * created for `callSid`, then register the local session and WebSocket.
    * Runs in the background from `setup`, so those can exist before the
@@ -138,7 +154,7 @@ export class ConversationRelayProvider extends VoiceProvider {
    */
   private async initializeOrchestratedConversation(
     callSid: string,
-    callerAddress: string | null,
+    setup: SetupMessage,
     ws: WebSocket
   ): Promise<ConversationId> {
     const conversationClient = this.channel.getConversationClientInternal();
@@ -176,7 +192,7 @@ export class ConversationRelayProvider extends VoiceProvider {
     return this.registerOrchestratedConversation(
       conversations[0]!.id as ConversationId,
       callSid,
-      callerAddress,
+      setup,
       ws
     );
   }
@@ -188,7 +204,7 @@ export class ConversationRelayProvider extends VoiceProvider {
   private async registerOrchestratedConversation(
     conversationId: ConversationId,
     callSid: string,
-    callerAddress: string | null,
+    setup: SetupMessage,
     ws: WebSocket
   ): Promise<ConversationId> {
     const conversationClient = this.channel.getConversationClientInternal();
@@ -205,8 +221,7 @@ export class ConversationRelayProvider extends VoiceProvider {
     );
     const customerAddress =
       customerParticipant?.addresses?.find(a => a.channel === 'VOICE')?.address ??
-      callerAddress ??
-      undefined;
+      ConversationRelayProvider.callerAddress(setup);
     const profileId: ProfileId | undefined = customerParticipant?.profileId
       ? (customerParticipant.profileId as ProfileId)
       : undefined;
@@ -238,7 +253,7 @@ export class ConversationRelayProvider extends VoiceProvider {
   public override handleWebSocket(ws: WebSocket): void {
     let conversationId: ConversationId | null = null;
     let callSid: string | null = null;
-    let callerAddress: string | null = null;
+    let setupMessage: SetupMessage | null = null;
     // From the `tacConversationId` parameter; kept so a retry registers the
     // same conversation instead of polling for it.
     let preCreatedId: ConversationId | null = null;
@@ -247,10 +262,10 @@ export class ConversationRelayProvider extends VoiceProvider {
     // by the first message that needs a conversation or by the close handler.
     let initPromise: Promise<ConversationId> | null = null;
 
-    const startOrchestratedInit = (sid: string): Promise<ConversationId> =>
+    const startOrchestratedInit = (sid: string, setup: SetupMessage): Promise<ConversationId> =>
       preCreatedId
-        ? this.registerOrchestratedConversation(preCreatedId, sid, callerAddress, ws)
-        : this.initializeOrchestratedConversation(sid, callerAddress, ws);
+        ? this.registerOrchestratedConversation(preCreatedId, sid, setup, ws)
+        : this.initializeOrchestratedConversation(sid, setup, ws);
 
     /**
      * Resolve this connection's conversation, creating it on first use.
@@ -267,7 +282,8 @@ export class ConversationRelayProvider extends VoiceProvider {
         return conversationId;
       }
       const sid = callSid;
-      if (!sid) {
+      const setup = setupMessage;
+      if (!sid || !setup) {
         return null;
       }
 
@@ -296,8 +312,9 @@ export class ConversationRelayProvider extends VoiceProvider {
           // Relay-only: conversationId === callSid.
           session.callSid = sid;
 
-          if (callerAddress) {
-            session.authorInfo = { address: callerAddress };
+          const caller = ConversationRelayProvider.callerAddress(setup);
+          if (caller) {
+            session.authorInfo = { address: caller };
           }
 
           const voiceCallbacks = this.channel.getVoiceCallbacks();
@@ -309,7 +326,7 @@ export class ConversationRelayProvider extends VoiceProvider {
           // Stays visible to the close handler while awaited, so a
           // hangup mid-lookup still cleans up; cleared after so a
           // retry starts fresh and `close` uses conversationId.
-          initPromise ??= startOrchestratedInit(sid);
+          initPromise ??= startOrchestratedInit(sid, setup);
           try {
             conversationId = await initPromise;
           } finally {
@@ -369,11 +386,7 @@ export class ConversationRelayProvider extends VoiceProvider {
           switch (message.type) {
             case 'setup':
               callSid = message.callSid;
-              // The remote party: on an outbound call (`outbound-api` or `outbound-dial`)
-              // `from` is TAC's own number.
-              callerAddress = message.direction.toLowerCase().startsWith('outbound')
-                ? message.to
-                : message.from;
+              setupMessage = message;
 
               // Start initialization now so it overlaps the wait for the
               // caller's first utterance instead of delaying it. A pre-created
@@ -387,7 +400,7 @@ export class ConversationRelayProvider extends VoiceProvider {
                 const param = message.customParameters?.[PRECREATED_CONVERSATION_PARAMETER];
                 preCreatedId =
                   typeof param === 'string' && param.length > 0 ? (param as ConversationId) : null;
-                initPromise = startOrchestratedInit(callSid);
+                initPromise = startOrchestratedInit(callSid, message);
                 // Marks it handled; whoever claims it still sees the rejection.
                 void initPromise.catch(() => undefined);
               }

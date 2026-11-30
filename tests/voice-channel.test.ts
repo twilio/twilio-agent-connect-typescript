@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createTestTAC } from './helpers/tac';
 import { assertNoResidualState } from './helpers/voice-invariants';
 import {
+  ConversationRelayProvider,
   VoiceChannel,
   TAC,
   TACConfig,
@@ -2702,6 +2703,30 @@ describe('VoiceChannel', () => {
     });
   });
 
+  describe('call direction', () => {
+    // TAC places outbound calls through the REST API, which Twilio reports as
+    // `outbound-api`; every other direction is treated as inbound.
+    it.each([
+      ['inbound', '+15555550100'],
+      ['outbound-api', '+15555550199'],
+    ])('picks the caller address for a %s call', (direction, expected) => {
+      const setup = {
+        type: 'setup' as const,
+        sessionId: 'sess_direction',
+        callSid: 'CA_direction',
+        from: '+15555550100',
+        to: '+15555550199',
+        direction,
+        callType: 'PSTN',
+        callStatus: 'in-progress',
+        accountSid: 'ACtest123',
+      };
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect((ConversationRelayProvider as any).callerAddress(setup)).toBe(expected);
+    });
+  });
+
   describe('caller address', () => {
     const connectCall = async (direction: string, participants: unknown[]) => {
       const tac = await createTestTAC({
@@ -2754,7 +2779,6 @@ describe('VoiceChannel', () => {
     it.each([
       ['inbound', '+15555550100'],
       ['outbound-api', '+15555550199'],
-      ['outbound-dial', '+15555550199'],
     ])(
       'falls back to the %s customer address when CO has no voice customer',
       async (direction, expected) => {
