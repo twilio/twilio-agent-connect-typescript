@@ -21,11 +21,20 @@ interface LoggedRequest {
   socket?: { remotePort?: number };
 }
 
+/** The URL's path, decoded and with addresses masked, or `undefined` if it can't be decoded. */
+function maskedPath(url: string): string | undefined {
+  try {
+    return scrubPii(decodeURIComponent(url.split('?')[0] ?? ''));
+  } catch {
+    return undefined;
+  }
+}
+
 /** Fastify's default `req` serializer, without the query string and with addresses masked. */
 function serializeRequest(req: LoggedRequest): Record<string, unknown> {
   return {
     method: req.method,
-    url: scrubPii((req.url ?? '').split('?')[0] ?? ''),
+    url: maskedPath(req.url ?? ''),
     version: req.headers?.['accept-version'],
     host: req.host,
     remoteAddress: req.ip,

@@ -188,6 +188,39 @@ describe('logging hygiene', () => {
     expect(output()).not.toContain('user@example.com');
   });
 
+  it('masks percent-encoded addresses in the URL path of Fastify request logs', async () => {
+    const tac = await createTestTAC(getTestConfig());
+    const server = new TACServer(tac);
+    const { stream, output } = captureStream();
+    (server.fastify.log as any)[pino.symbols.streamSym] = stream;
+    server.fastify.get('/log-test/:phone/:email', async () => 'ok');
+
+    await server.fastify.inject({
+      method: 'GET',
+      url: '/log-test/%2B15559998888/user%40example.com',
+    });
+    await server.fastify.close();
+
+    const requestLog = output()
+      .split('\n')
+      .find(line => line.includes('incoming request'));
+    expect(requestLog).toContain('"url":"/log-test/+1***8888/u***@example.com"');
+    expect(output()).not.toContain('15559998888');
+    expect(output()).not.toContain('user%40example.com');
+  });
+
+  it("drops a request URL that can't be decoded", () => {
+    const logger = createLogger();
+    const { stream, output } = captureStream();
+    (logger as any)[pino.symbols.streamSym] = stream;
+
+    logger.info({ req: { method: 'GET', url: '/log-test/%2B15559998888/%E0%A4%A' } }, 'request');
+
+    expect(output()).toContain('"method":"GET"');
+    expect(output()).not.toContain('"url"');
+    expect(output()).not.toContain('15559998888');
+  });
+
   it('does not scrub arguments of a disabled level on an app-supplied logger', async () => {
     const { stream } = captureStream();
     const tac = await TAC.create({
