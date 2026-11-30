@@ -369,9 +369,11 @@ export class ConversationRelayProvider extends VoiceProvider {
           switch (message.type) {
             case 'setup':
               callSid = message.callSid;
-              // The remote party: on an outbound call `from` is TAC's own number.
-              callerAddress =
-                message.direction.toLowerCase() === 'outbound' ? message.to : message.from;
+              // The remote party: on an outbound call (`outbound-api` or `outbound-dial`)
+              // `from` is TAC's own number.
+              callerAddress = message.direction.toLowerCase().startsWith('outbound')
+                ? message.to
+                : message.from;
 
               // Start initialization now so it overlaps the wait for the
               // caller's first utterance instead of delaying it. A pre-created

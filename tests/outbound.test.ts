@@ -1003,7 +1003,7 @@ describe('Outbound Conversations', () => {
           'message',
           setupMessage(
             { tacConversationId: 'conv_pre' },
-            { from: '+15551234567', to: '+15559876543', direction: 'outbound' }
+            { from: '+15551234567', to: '+15559876543', direction: 'outbound-api' }
           )
         );
         ws._emit('message', promptMessage);
