@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Writable } from 'node:stream';
+import axios from 'axios';
 import pino from 'pino';
 import Twilio from 'twilio';
 import {
@@ -113,11 +114,15 @@ describe('Twilio REST request failures are logged without request config', () =>
     const channel = new VoiceChannel(tac);
     tac.registerChannel(channel);
     useUnreachableTwilio(channel);
+    vi.spyOn(ConversationClient.prototype, 'createOrReuseConversation').mockImplementation(() =>
+      axios.post(unreachableOrigin, {}, { adapter: 'http' })
+    );
 
     await expect(
       channel.initiateOutboundConversation({ to: TO, websocketUrl: 'wss://example.com/ws' })
     ).rejects.toThrow();
 
+    expectOnlySafeFields(lines, 'Voice conversation pre-create failed');
     expectOnlySafeFields(lines, 'Failed to initiate outbound call');
     expectOnlySafeFields(lines, 'Channel error');
   });
