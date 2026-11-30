@@ -75,8 +75,7 @@ describe('Memory Functionality', () => {
           summariesLimit: 5,
           communicationsLimit: 0,
           relevanceThreshold: 0.0,
-        },
-        { throwOnError: true }
+        }
       );
     });
 
@@ -111,7 +110,7 @@ describe('Memory Functionality', () => {
         summariesLimit: 5,
         communicationsLimit: 0,
         relevanceThreshold: 0.0,
-      }, { throwOnError: true });
+      });
     });
 
     it('should auto-lookup profile when missing', async () => {
@@ -173,8 +172,7 @@ describe('Memory Functionality', () => {
           summariesLimit: 5,
           communicationsLimit: 0,
           relevanceThreshold: 0.0,
-        },
-        { throwOnError: true }
+        }
       );
 
       // Result is wrapped in TACMemoryResponse
@@ -227,8 +225,7 @@ describe('Memory Functionality', () => {
           summariesLimit: 5,
           communicationsLimit: 0,
           relevanceThreshold: 0.0,
-        },
-        { throwOnError: true }
+        }
       );
     });
 
@@ -345,12 +342,16 @@ describe('Memory Functionality', () => {
       expect(result.communications).toHaveLength(1);
     });
 
-    it('should fallback to Conversations API when the Recall request fails', async () => {
+    it.each([
+      ['the Recall request fails', 500, { message: 'Internal error' }],
+      ['the Recall response is not JSON', 200, 'not json'],
+      ['the Recall response is not an object', 200, ['not', 'an', 'object']],
+    ])('should fallback to Conversations API when %s', async (_name, status, body) => {
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
       const memoryClient = tac.getMemoryClient()!;
       vi.spyOn(memoryClient, 'getProfile').mockResolvedValue(stubProfile);
       const mockAdapter = new MockAdapter((memoryClient as any).axiosInstance);
-      mockAdapter.onPost(/\/Recall$/).reply(500, { message: 'Internal error' });
+      mockAdapter.onPost(/\/Recall$/).reply(status, body);
 
       const mockCommunications: Communication[] = [
         {

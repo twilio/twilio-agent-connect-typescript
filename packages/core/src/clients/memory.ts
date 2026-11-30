@@ -3,7 +3,6 @@ import {
   MemoryRetrievalRequest,
   MemoryRetrievalRequestSchema,
   MemoryRetrievalResponse,
-  EMPTY_MEMORY_RESPONSE,
   ObservationInfoSchema,
   SummaryInfoSchema,
   MemoryCommunicationSchema,
@@ -48,14 +47,14 @@ export class MemoryClient extends BaseClient {
    *
    * @param profileId - The profile ID to retrieve memories for
    * @param request - Optional request parameters for filtering results
-   * @param options - `throwOnError: true` rejects when the request fails or the
-   *   response is malformed, instead of resolving with an empty response
-   * @returns Promise containing memory retrieval response
+   * @returns Promise containing memory retrieval response. Individual invalid
+   *   items are dropped (and logged); the valid ones are kept.
+   * @throws Error if the request is invalid, the Recall request fails, or the
+   *   response is not a JSON object
    */
   public async retrieveMemories(
     profileId: string,
-    request: Partial<MemoryRetrievalRequest> = {},
-    options: { throwOnError?: boolean } = {}
+    request: Partial<MemoryRetrievalRequest> = {}
   ): Promise<MemoryRetrievalResponse> {
     try {
       const url = `/v1/Stores/${this.storeId}/Profiles/${profileId}/Recall`;
@@ -99,18 +98,8 @@ export class MemoryClient extends BaseClient {
         'Raw memory response received'
       );
 
-      if (data === null || typeof data !== 'object') {
-        this.logger.warn(
-          {
-            profile_id: profileId,
-            memory_store_id: this.storeId,
-          },
-          'Invalid memory response format'
-        );
-        if (options.throwOnError) {
-          throw new Error('Invalid memory response format');
-        }
-        return EMPTY_MEMORY_RESPONSE;
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        throw new Error('Invalid memory response format');
       }
 
       // Parse each item independently so a single malformed entry (e.g. an
@@ -150,18 +139,10 @@ export class MemoryClient extends BaseClient {
 
       return { observations, summaries, communications };
     } catch (error) {
-      if (options.throwOnError) {
-        throw error;
-      }
-      this.logger.warn(
-        {
-          error: error instanceof Error ? error.message : String(error),
-          profile_id: profileId,
-          memory_store_id: this.storeId,
-        },
-        'Memory retrieval error'
+      throw new Error(
+        `Failed to retrieve memories: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error }
       );
-      return EMPTY_MEMORY_RESPONSE;
     }
   }
 
