@@ -16,6 +16,8 @@ import {
   ListParticipantsResponseSchema,
   ListConversationsResponse,
   ListConversationsResponseSchema,
+  ListV1ConversationParticipantsResponseSchema,
+  V1ConversationParticipant,
 } from '../types';
 import axios from 'axios';
 import { TACConfig } from '../lib/config';
@@ -442,6 +444,33 @@ export class ConversationClient extends BaseClient {
     } catch (error) {
       throw new Error(
         `Failed to get configuration: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error }
+      );
+    }
+  }
+
+  /**
+   * List the participants of a Conversations v1 conversation.
+   *
+   * Used for conversations Conversation Orchestrator captures through the v1
+   * bridge, whose webhooks don't say which Twilio number the customer texted.
+   *
+   * @internal
+   * @param serviceId - The v1 Conversation Service SID (`IS...`)
+   * @param conversationSid - The v1 conversation SID (`CH...`)
+   */
+  public async listV1ConversationParticipants(
+    serviceId: string,
+    conversationSid: string
+  ): Promise<V1ConversationParticipant[]> {
+    const url = `/v1/Services/${serviceId}/Conversations/${conversationSid}/Participants`;
+
+    try {
+      const data = await this.makeRequest<unknown>(url, 'GET');
+      return ListV1ConversationParticipantsResponseSchema.parse(data).participants;
+    } catch (error) {
+      throw new Error(
+        `Failed to list v1 conversation participants: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error }
       );
     }

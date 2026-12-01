@@ -102,6 +102,7 @@ export class TAC {
   private cintelProcessor?: OperatorResultProcessor;
 
   private memoryStoreId: string | undefined;
+  private conversationsV1BridgeServiceId: string | undefined;
 
   // Callback registrations
   private messageReadyCallback?: MessageReadyCallback;
@@ -161,6 +162,8 @@ export class TAC {
       );
 
       tac.memoryStoreId = conversationConfig.memoryStoreId;
+      tac.conversationsV1BridgeServiceId =
+        conversationConfig.conversationsV1Bridge?.serviceId ?? undefined;
       tac.memoryClient = new MemoryClient(
         tac.config,
         conversationConfig.memoryStoreId,
@@ -614,6 +617,17 @@ export class TAC {
    */
   public getMemoryStoreId(): string | undefined {
     return this.memoryStoreId;
+  }
+
+  /**
+   * The Conversations v1 service (`IS...`) the ConversationConfiguration
+   * bridges, read at startup. Undefined when it has no v1 bridge, and in
+   * voice-only mode.
+   *
+   * @internal
+   */
+  public getConversationsV1BridgeServiceId(): string | undefined {
+    return this.conversationsV1BridgeServiceId;
   }
 
   /**

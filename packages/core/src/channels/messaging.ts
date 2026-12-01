@@ -12,6 +12,7 @@ import {
   ParticipantAddressType,
   ProfileId,
   SendMessageActionRequest,
+  V1ConversationParticipant,
   isConversationId,
 } from '../types/index';
 import axios from 'axios';
@@ -22,6 +23,7 @@ import { trackEvent } from '../lib/analytics';
 import { attachConversationMetadata } from '../lib/conversation-session-helpers';
 import { warnDeprecated } from '../lib/deprecation';
 import { maskAddress } from '../util/log-redaction';
+import { errorLogFields } from '../util/error-log-fields';
 import { fitConversationMetadata } from '../util/conversation-metadata';
 import { elapsedMs } from '../util/timestamps';
 
@@ -34,6 +36,11 @@ import { elapsedMs } from '../util/timestamps';
  * CUSTOMER, …) is someone else's assignment.
  */
 const AGENT_TYPES = new Set<string>(['AGENT', 'AI_AGENT']);
+
+/** `errorLogFields` for the HTTP error a client method wrapped as `cause`. */
+function wrappedErrorLogFields(error: unknown): Record<string, unknown> {
+  return errorLogFields(error instanceof Error && error.cause ? error.cause : error);
+}
 
 /**
  * Memory identifier type to use when looking up / creating a profile for a
@@ -738,6 +745,12 @@ export abstract class MessagingChannel extends BaseChannel {
           return;
         }
         inboundAgentAddress = matched;
+      } else {
+        inboundAgentAddress = await this.v1BridgeAgentAddress(
+          conversationId,
+          payload.data?.channelId,
+          author
+        );
       }
     }
 
@@ -829,7 +842,14 @@ export abstract class MessagingChannel extends BaseChannel {
     // than waste an LLM turn on an un-replyable conversation. Running it every
     // message is free: it reuses the list above, and the happy-path row issues
     // no writes.
-    const resolved = await this.reconcileParticipants(session, participants);
+    const recipientParticipantIds = (payload.data?.recipients ?? [])
+      .filter(r => r.channel === channel && r.participantId)
+      .map(r => r.participantId as string);
+    const resolved = await this.reconcileParticipants(
+      session,
+      participants,
+      recipientParticipantIds
+    );
     if (!resolved) {
       // Surface via handleError (logs at error level AND fires the app's
       // onError callback) rather than a bare warn — otherwise the dropped
@@ -996,6 +1016,10 @@ export abstract class MessagingChannel extends BaseChannel {
    * `session.aiAgentInfo`.
    * @param participants - Already fetched by the caller; reusing that response
    * is what makes running this on every message free.
+   * @param recipientParticipantIds - The webhook recipients' participant ids on
+   * this channel. When no participant holds the agent address but one of these
+   * is an agent, that agent is moved to the address instead of adding a second
+   * one.
    * @returns `[agent, customerOrNull]` on success. `customer` is `null` when
    * `reconcileCustomerType` is `false`. `null` overall when either the agent
    * or the customer cannot be resolved — the caller treats `null` as a hard
@@ -1003,7 +1027,8 @@ export abstract class MessagingChannel extends BaseChannel {
    */
   protected async reconcileParticipants(
     session: ConversationSession,
-    participants: ConversationParticipant[]
+    participants: ConversationParticipant[],
+    recipientParticipantIds: readonly string[] = []
   ): Promise<[ConversationParticipant, ConversationParticipant | null] | null> {
     const conversationId = session.conversationId as ConversationId;
     const channel = this.getChannelName();
@@ -1022,7 +1047,25 @@ export abstract class MessagingChannel extends BaseChannel {
       Array.isArray(p.addresses) && p.addresses.some(a => a.channel === channel);
 
     let agentCandidate = participants.find(ownsAgentAddress);
-    if (!agentCandidate) {
+    // The v1 bridge's first inbound names no recipient, so the agent may have
+    // been added at another of TAC's numbers. The next inbound names that
+    // agent as recipient: move it rather than add a duplicate.
+    const misaddressedAgent = agentCandidate
+      ? undefined
+      : participants.find(
+          p =>
+            recipientParticipantIds.includes(p.id) &&
+            p.type !== undefined &&
+            AGENT_TYPES.has(p.type) &&
+            matchesChannel(p)
+        );
+    if (misaddressedAgent) {
+      agentCandidate = await this.readdressAgentParticipant(
+        conversationId,
+        misaddressedAgent,
+        agentAddress
+      );
+    } else if (!agentCandidate) {
       const created = await this.addAgentParticipant(conversationId, agentAddress);
       if (!created) return null;
       agentCandidate = created;
@@ -1108,6 +1151,111 @@ export abstract class MessagingChannel extends BaseChannel {
       'Inbound webhook had no channel recipient and no owned participant; using default agent address'
     );
     return this.agentAddressFor(session);
+  }
+
+  /**
+   * The agent address of a v1-bridged conversation, read from the v1
+   * conversation's participants.
+   *
+   * The v1 bridge sends a conversation's first inbound message with no
+   * recipients. The customer's v1 participant still records the Twilio number
+   * they texted, as `messaging_binding.proxy_address`. Returns undefined when
+   * the conversation isn't bridged or the number can't be read, leaving the
+   * caller's fallback in place.
+   */
+  private async v1BridgeAgentAddress(
+    conversationId: ConversationId,
+    channelId: string | undefined,
+    authorAddress: string
+  ): Promise<string | undefined> {
+    const serviceId = this.tac.getConversationsV1BridgeServiceId();
+    if (!serviceId || !channelId?.startsWith('CH')) {
+      return undefined;
+    }
+    const channel = this.getChannelName();
+
+    let v1Participants: V1ConversationParticipant[];
+    try {
+      v1Participants = await this.conversationClient.listV1ConversationParticipants(
+        serviceId,
+        channelId
+      );
+    } catch (error) {
+      this.logger.warn(
+        { ...wrappedErrorLogFields(error), conversation_id: conversationId, channel },
+        'Failed to read v1 bridge participants; falling back'
+      );
+      return undefined;
+    }
+
+    const proxyAddress = v1Participants.find(p => p.messaging_binding?.address === authorAddress)
+      ?.messaging_binding?.proxy_address;
+    if (!proxyAddress) {
+      this.logger.warn(
+        { conversation_id: conversationId, channel },
+        'No v1 bridge participant holds the author address; falling back'
+      );
+      return undefined;
+    }
+    if (!this.isDefaultAgentAddress(proxyAddress)) {
+      this.logger.warn(
+        { conversation_id: conversationId, channel, proxy_address: maskAddress(proxyAddress) },
+        'v1 bridge proxy address is not a configured agent address; falling back'
+      );
+      return undefined;
+    }
+
+    this.logger.info(
+      { conversation_id: conversationId, channel, agent_address: maskAddress(proxyAddress) },
+      'Resolved agent address from the v1 bridge'
+    );
+    return proxyAddress;
+  }
+
+  /**
+   * Move an existing agent participant to `agentAddress` on this channel,
+   * keeping its other channels' addresses.
+   *
+   * Returns the participant unchanged when the update fails: replying from it
+   * is still better than adding a second agent.
+   */
+  private async readdressAgentParticipant(
+    conversationId: ConversationId,
+    agent: ConversationParticipant,
+    agentAddress: ConversationAddress
+  ): Promise<ConversationParticipant> {
+    const addresses = [
+      ...agent.addresses.filter(a => a.channel !== agentAddress.channel),
+      agentAddress,
+    ];
+    const options: { name?: string; profileId?: string } = {};
+    if (agent.name !== undefined) options.name = agent.name;
+    if (agent.profileId) options.profileId = agent.profileId;
+
+    try {
+      const updated = await this.conversationClient.updateParticipant(
+        conversationId,
+        agent.id,
+        agent.type as 'AI_AGENT' | 'AGENT',
+        addresses,
+        options
+      );
+      this.logger.info(
+        { conversation_id: conversationId, participant_id: agent.id },
+        'Moved the agent participant to the inbound agent address'
+      );
+      return updated;
+    } catch (error) {
+      this.logger.warn(
+        {
+          ...wrappedErrorLogFields(error),
+          conversation_id: conversationId,
+          participant_id: agent.id,
+        },
+        'Failed to move the agent participant to the inbound agent address; using it as is'
+      );
+      return agent;
+    }
   }
 
   /**
