@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TAC, TACConfig, VoiceChannel, SMSChannel, ChatChannel } from '@twilio/tac-core';
+import { assertNoResidualState } from './helpers/voice-invariants';
 
 const getRelayOnlyConfigData = () => ({
   accountSid: 'ACtest123456789',
@@ -217,6 +218,13 @@ describe('Relay-Only Mode', () => {
 
       const session = voiceChannel.getConversationSession('CA_relay_direction');
       expect(session?.authorInfo?.address).toBe(expected);
+
+      // Hang up after the prompt handler has started, as a real socket close
+      // (an I/O event) would, then check teardown left nothing behind.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      mockWs._emit('close');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assertNoResidualState(voiceChannel, 'CA_relay_direction');
     });
 
     it('TwiML omits conversationConfiguration in relay-only mode', async () => {
