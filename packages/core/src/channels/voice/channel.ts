@@ -37,9 +37,10 @@ import type { ConversationRelayProviderConfigOptions } from './conversation-rela
 import { ConversationRelayProvider } from './conversation-relay/provider';
 import type { StreamTask } from './conversation-relay/provider';
 import type { VoiceProvider } from './provider';
-import { VoiceProviderConfig } from './provider';
+import { VoiceProviderConfig, isUnconfiguredDialedNumber } from './provider';
 import { elapsedMs, parseIso8601 } from '../../util/timestamps';
 import { errorLogFields } from '../../util/error-log-fields';
+import { maskAddress } from '../../util/log-redaction';
 
 /**
  * Channel name Conversation Orchestrator uses for voice participants. Not the
@@ -1136,13 +1137,39 @@ export class VoiceChannel extends BaseChannel {
    *   in-process host (e.g. an affinity-routed deployment injecting a per-call
    *   `websocketUrl`). Typed against the ConversationRelay subtype for the same
    *   reason as {@link InboundCallTwimlHandler}.
+   * A call whose dialed phone number (`To`) is not in `phoneNumbers` is
+   * answered with `<Reject/>` and reported through `onError` with
+   * `dropped_inbound`, as messaging does for an unconfigured recipient. SIP
+   * (`sip:`) and Twilio Client (`client:`) calls are not checked.
+   *
    * @returns TwiML XML string for call connection.
    */
   public async handleIncomingCall(
     twimlRequest?: TwiMLRequest,
     options?: { hostTwimlOptions?: VoiceTwiMLOptionsConversationRelay }
   ): Promise<string> {
+    if (twimlRequest && isUnconfiguredDialedNumber(twimlRequest.to, this.config.phoneNumbers)) {
+      return this.rejectUnconfiguredCall(twimlRequest);
+    }
     return this.provider.handleIncomingCall(twimlRequest, options);
+  }
+
+  private rejectUnconfiguredCall(twimlRequest: TwiMLRequest): string {
+    const error = new Error(
+      'Inbound call to a number not in the configured phoneNumbers; rejected'
+    );
+    error.name = 'UnconfiguredAgentAddressError';
+    const dialed = maskAddress(twimlRequest.to ?? '');
+    this.logger.error({ call_sid: twimlRequest.callSid, dialed }, error.message);
+    this.handleError(error, {
+      call_sid: twimlRequest.callSid,
+      channel: CO_VOICE_CHANNEL,
+      dropped_inbound: true,
+      dialed,
+    });
+    const response = new Twilio.twiml.VoiceResponse();
+    response.reject();
+    return response.toString();
   }
 
   // =========================================================================
