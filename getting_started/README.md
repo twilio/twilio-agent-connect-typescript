@@ -36,33 +36,33 @@ Create services manually through the [Twilio Console](https://1console.twilio.co
 
 ## Step 2: Choose an Example
 
-TAC includes examples for different integration approaches. Each one is a self-contained npm project under `examples/`.
+TAC includes examples for different integration approaches. They all live under `examples/` and share the root `package.json`, so one `npm install` covers every example.
 
 ### Framework-Agnostic Example
 
-- **[`overview/`](examples/overview/)** — The core TAC pattern with no LLM SDK: memory injected into the system prompt with `MemoryPromptBuilder`, and a placeholder where any LLM call goes
+- **[`overview.ts`](examples/overview.ts)** — The core TAC pattern with no LLM SDK: memory injected into the system prompt with `MemoryPromptBuilder`, and a placeholder where any LLM call goes
 
 ### Partner SDK Examples
 
-- **[`openai/`](examples/openai/)** — OpenAI Chat Completions across Voice and SMS with conversation memory and user context
-- **[`openai-streaming/`](examples/openai-streaming/)** — Stream LLM responses token-by-token for faster time-to-first-audio on voice
-- **[`openai-realtime/`](examples/openai-realtime/)** — Speech-to-speech voice calls bridging Twilio Media Streams to the OpenAI Realtime API
-- **[`gpt-live/`](examples/gpt-live/)** — Speech-to-speech voice calls bridging Twilio Media Streams to OpenAI GPT-Live
+- **[`partners/openai-chat-completions.ts`](examples/partners/openai-chat-completions.ts)** — OpenAI Chat Completions across Voice and SMS with conversation memory and user context
+- **[`features/voice-streaming.ts`](examples/features/voice-streaming.ts)** — Stream LLM responses token-by-token for faster time-to-first-audio on voice
+- **[`partners/openai-realtime.ts`](examples/partners/openai-realtime.ts)** — Speech-to-speech voice calls bridging Twilio Media Streams to the OpenAI Realtime API
+- **[`partners/openai-gpt-live.ts`](examples/partners/openai-gpt-live.ts)** — Speech-to-speech voice calls bridging Twilio Media Streams to OpenAI GPT-Live
 
 ### Channel Examples
 
-- **[`whatsapp/`](examples/whatsapp/)** — WhatsApp channel with automatic memory retrieval
-- **[`rcs/`](examples/rcs/)** — RCS (Rich Communication Services) channel using the OpenAI Agents SDK
-- **[`chat/`](examples/chat/)** — Web-based chat using the Twilio Conversations JS SDK and `ChatChannel`
-- **[`relay-only/`](examples/relay-only/)** — ConversationRelay-only mode: get started with voice using just ConversationRelay, no Conversation Orchestrator
+- **[`features/whatsapp.ts`](examples/features/whatsapp.ts)** — WhatsApp channel with automatic memory retrieval
+- **[`features/rcs.ts`](examples/features/rcs.ts)** — RCS (Rich Communication Services) channel using the OpenAI Agents SDK
+- **[`features/chat/`](examples/features/chat/)** — Web-based chat using the Twilio Conversations JS SDK and `ChatChannel`
+- **[`features/relay-only.ts`](examples/features/relay-only.ts)** — ConversationRelay-only mode: get started with voice using just ConversationRelay, no Conversation Orchestrator
 
 ### Feature Examples
 
-- **[`outbound/`](examples/outbound/)** — Agent-initiated outbound conversations via SMS, RCS, WhatsApp, or Voice
-- **[`handoff/`](examples/handoff/)** — Hand the conversation off to a human agent via a Twilio Studio Flow
-- **[`voice-call-events/`](examples/voice-call-events/)** — Answering machine detection, recording, and call disposition on outbound calls — hang up on voicemail, track which calls went unreached
-- **[`voice-dtmf/`](examples/voice-dtmf/)** — Keypad input over ConversationRelay: collect an account number digit by digit and hand it to the agent as context
-- **[`voice-twiml-customization/`](examples/voice-twiml-customization/)** — Customize ConversationRelay TwiML attributes per call
+- **[`features/outbound.ts`](examples/features/outbound.ts)** — Agent-initiated outbound conversations via SMS, RCS, WhatsApp, or Voice
+- **[`features/handoff.ts`](examples/features/handoff.ts)** — Hand the conversation off to a human agent via a Twilio Studio Flow
+- **[`features/voice-call-events.ts`](examples/features/voice-call-events.ts)** — Answering machine detection, recording, and call disposition on outbound calls — hang up on voicemail, track which calls went unreached
+- **[`features/voice-dtmf.ts`](examples/features/voice-dtmf.ts)** — Keypad input over ConversationRelay: collect an account number digit by digit and hand it to the agent as context
+- **[`features/voice-twiml-customization.ts`](examples/features/voice-twiml-customization.ts)** — Customize ConversationRelay TwiML attributes per call
 
 ## Step 3: Run an Example
 
@@ -72,8 +72,9 @@ From the repository root:
 
 ```bash
 npm install
-npm run build
 ```
+
+This installs the SDK and the dependencies of every example. Examples import `twilio-agent-connect` straight from the SDK source (through the `paths` mapping in the root `tsconfig.json`), so there is no build step.
 
 ### Configure Environment Variables
 
@@ -98,13 +99,15 @@ Update `TWILIO_VOICE_PUBLIC_DOMAIN` in your `.env` file with your ngrok domain (
 
 ### Run the Server
 
-Each example installs its own dependencies:
+From the repository root, run any example with `tsx`:
 
 ```bash
-cd getting_started/examples/openai
-npm install
-npm run dev
+npx tsx getting_started/examples/overview.ts
+npx tsx getting_started/examples/partners/openai-chat-completions.ts
+npx tsx getting_started/examples/features/relay-only.ts
 ```
+
+Add `watch` (`npx tsx watch ...`) to restart on file changes, and pipe through `npx pino-pretty` for readable TAC logs. `npm run example:overview` and `npm run example:chat` do both.
 
 The server will start on `http://localhost:8000`.
 
@@ -126,7 +129,7 @@ See [`examples/.env.example`](examples/.env.example) for all available configura
 
 ### Required for Orchestrator Mode (omit for ConversationRelay-only)
 
-- `TWILIO_CONVERSATION_CONFIGURATION_ID`: Conversation Configuration ID. Omit it to run in ConversationRelay-only mode, as the [`relay-only/`](examples/relay-only/) example does.
+- `TWILIO_CONVERSATION_CONFIGURATION_ID`: Conversation Configuration ID. Omit it to run in ConversationRelay-only mode, as the [`features/relay-only.ts`](examples/features/relay-only.ts) example does.
 
 ### Optional (Voice Channel)
 
@@ -139,12 +142,12 @@ See [`examples/.env.example`](examples/.env.example) for all available configura
 
 ### Optional (Channel-Specific)
 
-- `TWILIO_WHATSAPP_NUMBER`: WhatsApp-enabled phone number in format `whatsapp:+1234567890` (required for [`whatsapp/`](examples/whatsapp/), or set `TWILIO_WHATSAPP_NUMBERS` instead)
+- `TWILIO_WHATSAPP_NUMBER`: WhatsApp-enabled phone number in format `whatsapp:+1234567890` (required for [`features/whatsapp.ts`](examples/features/whatsapp.ts), or set `TWILIO_WHATSAPP_NUMBERS` instead)
 - `TWILIO_WHATSAPP_NUMBERS`: For multiple WhatsApp numbers, set this comma-separated list (same `whatsapp:+1234567890` format) instead of `TWILIO_WHATSAPP_NUMBER`. The first number is the default sender for outbound
-- `TWILIO_RCS_SENDER_ID`: RCS Sender ID, e.g., `rcs:your_sender_id` (required for [`rcs/`](examples/rcs/) and RCS outbound, or set `TWILIO_RCS_SENDER_IDS` instead)
+- `TWILIO_RCS_SENDER_ID`: RCS Sender ID, e.g., `rcs:your_sender_id` (required for [`features/rcs.ts`](examples/features/rcs.ts) and RCS outbound, or set `TWILIO_RCS_SENDER_IDS` instead)
 - `TWILIO_RCS_SENDER_IDS`: For multiple RCS senders, set this comma-separated list instead of `TWILIO_RCS_SENDER_ID`. The first sender is the default sender for outbound
-- `TWILIO_CONVERSATIONS_SERVICE_SID`: Conversations Service SID, starts with `IS` (required for [`chat/`](examples/chat/))
-- `TWILIO_STUDIO_HANDOFF_FLOW_SID`: Studio Flow SID used by `createStudioHandoffTool` to route conversations to a human agent, e.g., via Flex (required for [`handoff/`](examples/handoff/))
+- `TWILIO_CONVERSATIONS_SERVICE_SID`: Conversations Service SID, starts with `IS` (required for [`features/chat/`](examples/features/chat/))
+- `TWILIO_STUDIO_HANDOFF_FLOW_SID`: Studio Flow SID used by `createStudioHandoffTool` to route conversations to a human agent, e.g., via Flex (required for [`features/handoff.ts`](examples/features/handoff.ts))
 
 ### Optional (Region)
 
@@ -152,9 +155,9 @@ See [`examples/.env.example`](examples/.env.example) for all available configura
 
 ## Next Steps
 
-- Start with `examples/overview/` to learn the core memory injection pattern
-- Try the partner SDK examples, such as `examples/openai/`, for production-ready integrations
-- Customize the agent's behavior by modifying the message handler in `examples/openai/src/index.ts`
+- Start with `examples/overview.ts` to learn the core memory injection pattern
+- Try the partner SDK examples, such as `examples/partners/openai-chat-completions.ts`, for production-ready integrations
+- Customize the agent's behavior by modifying the message handler in `examples/partners/openai-chat-completions.ts`
 - Add tool calling to enable agent actions beyond text responses
 - Explore the main [README](../README.md) for advanced features
 - Review [CLAUDE.md](../CLAUDE.md) for architecture and development guidelines

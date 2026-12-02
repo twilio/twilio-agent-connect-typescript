@@ -28,10 +28,12 @@ npm run typecheck      # tsc --noEmit (root, then getting_started/twilio-setup)
 npm run docs           # Generate the API reference site (TypeDoc) into docs/
 npm run docs:watch     # Regenerate the docs on change
 npm run setup          # Start the Twilio setup wizard
-npm run example:overview   # Also example:getting-started, example:chat
+npm run example:overview   # Also example:chat
 ```
 
 ESLint covers `packages/*/src`, `src` and `getting_started/twilio-setup/src`; Prettier covers those plus all of `getting_started/`; neither runs on `tests/`. The root `tsconfig.json` excludes `getting_started/`.
+
+Examples have no `package.json` of their own: their dependencies are root `devDependencies` (like the Python SDK's `examples` dependency group), and the root `tsconfig.json` `paths` map `twilio-agent-connect` to `src/index.ts`, so `npx tsx getting_started/examples/<path>` runs against the SDK source with no build.
 
 ## Package Structure
 
@@ -53,7 +55,7 @@ packages/
 
 src/index.ts             # Root re-export of all three packages (the single build entry)
 tests/                   # Flat Vitest suite (*.test.ts) plus tests/helpers/ (tac, voice-invariants)
-getting_started/         # Example apps (examples/*, one per feature) and the twilio-setup/ wizard
+getting_started/         # Examples (examples/overview.ts, examples/features/*, examples/partners/*, mirroring the Python SDK) and the twilio-setup/ wizard
 docs/                    # TypeDoc output (gitignored, published to gh-pages by CI)
 ```
 
@@ -72,6 +74,7 @@ docs/                    # TypeDoc output (gitignored, published to gh-pages by 
 - **Runtime**: twilio, fastify, @fastify/websocket, @fastify/formbody, fastify-graceful-shutdown, ws, axios, axios-retry, zod, pino, dotenv, @segment/analytics-node
 - **Optional peer**: `@openai/agents`, needed only for `toOpenAIAgentsSDKTool()`
 - **Dev**: typescript, tsup, tsx, vitest, @vitest/coverage-v8, axios-mock-adapter, eslint, typescript-eslint, prettier, typedoc (+ Material theme and versions plugin), pino-pretty, rimraf
+- **Examples** (dev only): `openai`, `@openai/agents`, `@fastify/static`
 
 ## Key Architecture Concepts
 
@@ -139,7 +142,7 @@ const voiceChannel = new VoiceChannel(tac, {
 voiceChannel.onInboundCallTwiml(async req => ({ /* per-call overrides */ }));
 ```
 
-Outbound calls take per-call `twimlOptions`. **See full example**: `getting_started/examples/voice-twiml-customization/`
+Outbound calls take per-call `twimlOptions`. **See full example**: `getting_started/examples/features/voice-twiml-customization.ts`
 
 ## Memory Retrieval Control
 
@@ -163,7 +166,7 @@ Tests live in `tests/` and use Vitest (globals, node environment). `tests/setup.
 - Mock HTTP with `axios-mock-adapter` (or `vi.mock`) rather than calling Twilio
 - Use `tests/helpers/tac.ts` to build a TAC instance, and the voice invariants in `tests/helpers/voice-invariants.ts` after tests that end a call
 
-CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, typecheck, tests on Node 22.13 and 24, lint and typecheck of the `openai` and `chat` examples, and a package build that smoke-imports `dist/`.
+CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, typecheck, tests on Node 22.13 and 24, and a package build that smoke-imports `dist/`.
 
 ## Documentation
 

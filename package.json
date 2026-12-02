@@ -30,9 +30,8 @@
     "docs": "typedoc",
     "docs:watch": "typedoc --watch",
     "setup": "tsx getting_started/twilio-setup/src/index.ts | pino-pretty",
-    "example:getting-started": "cd getting_started/examples/openai && npm install && npm run dev",
-    "example:chat": "cd getting_started/examples/chat && npm install && npm run dev",
-    "example:overview": "cd getting_started/examples/overview && npm install && npm run dev"
+    "example:overview": "tsx watch getting_started/examples/overview.ts | pino-pretty",
+    "example:chat": "tsx watch getting_started/examples/features/chat/index.ts | pino-pretty"
   },
   "keywords": [
     "twilio",
@@ -49,6 +48,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
+    "@fastify/static": "^9.1.1",
+    "@openai/agents": "^0.8.5",
     "@shipgirl/typedoc-plugin-versions": "^0.3.2",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.18.1",
@@ -56,6 +57,7 @@
     "axios-mock-adapter": "^2.1.0",
     "eslint": "^9.0.0",
     "globals": "^15.0.0",
+    "openai": "^6.26.0",
     "pino-pretty": "^13.0.0",
     "prettier": "^3.0.0",
     "rimraf": "^5.0.0",
