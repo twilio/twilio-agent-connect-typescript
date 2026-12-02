@@ -141,8 +141,11 @@ export class ConversationRelayProvider extends VoiceProvider {
     return setup.direction === 'outbound-api';
   }
 
-  /** Return the phone number of the remote caller/callee from the setup message. */
-  private static callerAddress(setup: SetupMessage): string {
+  /**
+   * The customer's number for this call: the caller on inbound, the dialed
+   * number on outbound.
+   */
+  private static customerAddress(setup: SetupMessage): string {
     return ConversationRelayProvider.isOutbound(setup) ? setup.to : setup.from;
   }
 
@@ -221,7 +224,7 @@ export class ConversationRelayProvider extends VoiceProvider {
     );
     const customerAddress =
       customerParticipant?.addresses?.find(a => a.channel === 'VOICE')?.address ??
-      ConversationRelayProvider.callerAddress(setup);
+      ConversationRelayProvider.customerAddress(setup);
     const profileId: ProfileId | undefined = customerParticipant?.profileId
       ? (customerParticipant.profileId as ProfileId)
       : undefined;
@@ -312,9 +315,9 @@ export class ConversationRelayProvider extends VoiceProvider {
           // Relay-only: conversationId === callSid.
           session.callSid = sid;
 
-          const caller = ConversationRelayProvider.callerAddress(setup);
-          if (caller) {
-            session.authorInfo = { address: caller };
+          const customer = ConversationRelayProvider.customerAddress(setup);
+          if (customer) {
+            session.authorInfo = { address: customer };
           }
 
           const voiceCallbacks = this.channel.getVoiceCallbacks();

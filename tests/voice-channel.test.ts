@@ -2709,7 +2709,7 @@ describe('VoiceChannel', () => {
     it.each([
       ['inbound', '+15555550100'],
       ['outbound-api', '+15555550199'],
-    ])('picks the caller address for a %s call', (direction, expected) => {
+    ])('picks the customer address for a %s call', (direction, expected) => {
       const setup = {
         type: 'setup' as const,
         sessionId: 'sess_direction',
@@ -2723,11 +2723,11 @@ describe('VoiceChannel', () => {
       };
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      expect((ConversationRelayProvider as any).callerAddress(setup)).toBe(expected);
+      expect((ConversationRelayProvider as any).customerAddress(setup)).toBe(expected);
     });
   });
 
-  describe('caller address', () => {
+  describe('customer address', () => {
     const connectCall = async (direction: string, participants: unknown[]) => {
       const tac = await createTestTAC({
         accountSid: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
