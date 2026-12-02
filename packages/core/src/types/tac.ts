@@ -29,9 +29,16 @@ export const TACDeliveryStatusSchema = z.enum([
 export type TACDeliveryStatus = z.infer<typeof TACDeliveryStatusSchema>;
 
 /**
- * Participant type
+ * Participant type. Memory returns `UNKNOWN` for participants it can't classify,
+ * such as chat customers.
  */
-export const TACParticipantTypeSchema = z.enum(['HUMAN_AGENT', 'CUSTOMER', 'AI_AGENT', 'AGENT']);
+export const TACParticipantTypeSchema = z.enum([
+  'HUMAN_AGENT',
+  'CUSTOMER',
+  'AI_AGENT',
+  'AGENT',
+  'UNKNOWN',
+]);
 export type TACParticipantType = z.infer<typeof TACParticipantTypeSchema>;
 
 /**
@@ -84,8 +91,9 @@ export const TACCommunicationSchema = z.object({
   content: TACCommunicationContentSchema,
   recipients: z.array(TACCommunicationAuthorSchema).default([]),
   channelId: z.string().nullable().optional(),
-  createdAt: z.string().optional(),
-  updatedAt: z.string().optional(),
+  // Conversation Orchestrator can return null timestamps.
+  createdAt: z.string().nullish(),
+  updatedAt: z.string().nullish(),
 
   // Conversation Orchestrator-only fields
   conversationId: z.string().optional(),

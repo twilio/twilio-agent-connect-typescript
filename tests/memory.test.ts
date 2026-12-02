@@ -385,6 +385,129 @@ describe('Memory Functionality', () => {
       }
     });
 
+    it('should keep all Recall results when a recalled participant has type UNKNOWN', async () => {
+      const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
+      const memoryClient = tac.getMemoryClient()!;
+      vi.spyOn(memoryClient, 'getProfile').mockResolvedValue(stubProfile);
+      const mockAdapter = new MockAdapter((memoryClient as any).axiosInstance);
+      mockAdapter.onPost(/\/Recall$/).reply(200, {
+        observations: [
+          {
+            id: 'mem_observation_1',
+            content: 'Prefers SMS',
+            source: 'test',
+            createdAt: '2026-01-01T00:00:00Z',
+            updatedAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+        summaries: [],
+        communications: [
+          {
+            id: 'comm_unknown',
+            author: {
+              id: 'conv_participant_1',
+              name: 'Unknown caller',
+              type: 'UNKNOWN',
+              address: '+12025550123',
+              channel: 'SMS',
+            },
+            content: { text: 'hi' },
+            recipients: [
+              {
+                id: 'conv_participant_2',
+                name: 'Agent',
+                type: 'UNKNOWN',
+                address: '+15550001111',
+                channel: 'SMS',
+              },
+            ],
+            createdAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+      });
+      const listCommunications = vi
+        .spyOn(tac.getConversationClient(), 'listCommunications')
+        .mockResolvedValue([]);
+
+      const session: ConversationSession = {
+        conversationId: 'conv_test_123',
+        profileId: 'mem_profile_existing',
+        channel: 'sms',
+        startedAt: new Date(),
+      };
+
+      try {
+        const result = await tac.retrieveMemory(session, 'test query');
+
+        expect(listCommunications).not.toHaveBeenCalled();
+        expect(result.hasMemoryFeatures).toBe(true);
+        expect(result.observations.map(o => o.id)).toEqual(['mem_observation_1']);
+        expect(result.communications).toHaveLength(1);
+        expect(result.communications[0].author.type).toBe('UNKNOWN');
+        expect(result.communications[0].recipients[0].type).toBe('UNKNOWN');
+      } finally {
+        mockAdapter.restore();
+      }
+    });
+
+    it('should keep fallback communications whose createdAt and updatedAt are null', async () => {
+      const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
+      const memoryClient = tac.getMemoryClient()!;
+      vi.spyOn(memoryClient, 'getProfile').mockResolvedValue(stubProfile);
+      const memoryAdapter = new MockAdapter((memoryClient as any).axiosInstance);
+      memoryAdapter.onPost(/\/Recall$/).reply(500, { message: 'Internal error' });
+      const conversationAdapter = new MockAdapter(
+        (tac.getConversationClient() as any).axiosInstance
+      );
+      conversationAdapter.onGet(/\/Conversations\/conv_test_123\/Communications$/).reply(200, {
+        communications: [
+          {
+            id: 'comm_dated',
+            conversationId: 'conv_test_123',
+            accountId: 'ACtest',
+            author: { address: '+12025550123', channel: 'SMS', participantId: 'PA_CUSTOMER' },
+            content: { type: 'TEXT', text: 'hi' },
+            recipients: [{ address: '+15550001111', channel: 'SMS', participantId: 'PA_AGENT' }],
+            createdAt: '2026-01-01T00:00:00Z',
+            updatedAt: '2026-01-01T00:00:00Z',
+          },
+          {
+            id: 'comm_null_timestamps',
+            conversationId: 'conv_test_123',
+            accountId: 'ACtest',
+            author: { address: '+15550001111', channel: 'SMS', participantId: 'PA_AGENT' },
+            content: { type: 'TEXT', text: 'hello, how can I help?' },
+            recipients: [{ address: '+12025550123', channel: 'SMS', participantId: 'PA_CUSTOMER' }],
+            createdAt: null,
+            updatedAt: null,
+          },
+        ],
+        meta: { key: 'communications', pageSize: 50 },
+      });
+
+      const session: ConversationSession = {
+        conversationId: 'conv_test_123',
+        profileId: 'mem_profile_existing',
+        channel: 'sms',
+        startedAt: new Date(),
+      };
+
+      try {
+        const result = await tac.retrieveMemory(session, 'test query');
+
+        expect(result.hasMemoryFeatures).toBe(false);
+        expect(result.communications.map(c => c.id)).toEqual([
+          'comm_dated',
+          'comm_null_timestamps',
+        ]);
+        expect(result.communications[1].createdAt).toBeNull();
+        expect(result.communications[1].updatedAt).toBeNull();
+      } finally {
+        memoryAdapter.restore();
+        conversationAdapter.restore();
+      }
+    });
+
     it('should fallback to Conversations API on profile lookup errors', async () => {
 
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
