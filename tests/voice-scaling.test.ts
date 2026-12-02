@@ -988,7 +988,17 @@ describe('ConversationRelay customer selection', () => {
 
     await (channel as any).provider.initializeOrchestratedConversation(
       'CA_customer',
-      '+15559998888',
+      {
+        type: 'setup',
+        sessionId: 'sess_customer',
+        callSid: 'CA_customer',
+        from: '+15559998888',
+        to: '+15551234567',
+        direction: 'inbound',
+        callType: 'PSTN',
+        callStatus: 'in-progress',
+        accountSid: 'ACtest123',
+      },
       { send: vi.fn(), readyState: 1 }
     );
 
