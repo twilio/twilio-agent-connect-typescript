@@ -6,15 +6,15 @@
  * handles the full conversation loop with OpenAI.
  *
  * Usage:
- *   npm run dev -- --to +16505551234 --channel sms --message "Hello!"
- *   npm run dev -- --to rcs:+16505551234 --channel rcs --message "Hello!"
- *   npm run dev -- --to whatsapp:+16505551234 --channel whatsapp --message "Hello!"
- *   npm run dev -- --to +16505551234 --channel voice
+ *   npx tsx getting_started/examples/features/outbound.ts --to +16505551234 --channel sms --message "Hello!"
+ *   npx tsx getting_started/examples/features/outbound.ts --to rcs:+16505551234 --channel rcs --message "Hello!"
+ *   npx tsx getting_started/examples/features/outbound.ts --to whatsapp:+16505551234 --channel whatsapp --message "Hello!"
+ *   npx tsx getting_started/examples/features/outbound.ts --to +16505551234 --channel voice
  *
  *   # Send from a non-default sender (must be in TWILIO_PHONE_NUMBERS /
  *   # TWILIO_RCS_SENDER_IDS / TWILIO_WHATSAPP_NUMBERS)
- *   npm run dev -- --to +16505551234 --channel sms --message "Hello!" --from +14440000000
- *   npm run dev -- --to +16505551234 --channel voice --from +14440000000
+ *   npx tsx getting_started/examples/features/outbound.ts --to +16505551234 --channel sms --message "Hello!" --from +14440000000
+ *   npx tsx getting_started/examples/features/outbound.ts --to +16505551234 --channel voice --from +14440000000
  */
 
 import { parseArgs } from 'node:util';
@@ -62,10 +62,18 @@ const from = args.from;
 
 if (!to || !channel) {
   console.error('Usage:');
-  console.error('  npm run dev -- --to <address> --channel sms --message "Hello!"');
-  console.error('  npm run dev -- --to <address> --channel rcs --message "Hello!"');
-  console.error('  npm run dev -- --to <address> --channel whatsapp --message "Hello!"');
-  console.error('  npm run dev -- --to <address> --channel voice [--welcome-greeting "Hi!"]');
+  console.error(
+    '  npx tsx getting_started/examples/features/outbound.ts --to <address> --channel sms --message "Hello!"'
+  );
+  console.error(
+    '  npx tsx getting_started/examples/features/outbound.ts --to <address> --channel rcs --message "Hello!"'
+  );
+  console.error(
+    '  npx tsx getting_started/examples/features/outbound.ts --to <address> --channel whatsapp --message "Hello!"'
+  );
+  console.error(
+    '  npx tsx getting_started/examples/features/outbound.ts --to <address> --channel voice [--welcome-greeting "Hi!"]'
+  );
   process.exit(1);
 }
 
@@ -97,7 +105,7 @@ if ((channel === 'sms' || channel === 'rcs' || channel === 'whatsapp') && !messa
 // Environment & clients
 // ---------------------------------------------------------------------------
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });

@@ -4,10 +4,9 @@ Example demonstrating ChatChannel integration with Twilio Agent Connect. Uses th
 
 ## Setup
 
-1. From the repository root, install and build the SDK:
+1. From the repository root, install the SDK and the examples' dependencies:
    ```bash
    npm install
-   npm run build
    ```
 
 2. Configure environment variables. From the `getting_started/examples/` directory, copy and fill in the template:
@@ -21,18 +20,12 @@ Example demonstrating ChatChannel integration with Twilio Agent Connect. Uses th
    - `TWILIO_CONVERSATIONS_SERVICE_SID` - Conversations v1 Service SID (starts with IS, **not** the Conversation Orchestrator configuration ID)
    - `OPENAI_API_KEY` - OpenAI API key
 
-3. Install the example's dependencies:
+3. Start the server from the repository root:
    ```bash
-   cd getting_started/examples/chat
-   npm install
+   npm run example:chat
    ```
 
-4. Start the server:
-   ```bash
-   npm start
-   ```
-
-5. Open http://localhost:8000 in your browser
+4. Open http://localhost:8000 in your browser
 
 ## How it Works
 

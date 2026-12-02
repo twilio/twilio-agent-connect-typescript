@@ -8,7 +8,7 @@
  * to standard TAC env vars.
  *
  * Usage:
- *   npm run dev
+ *   npx tsx getting_started/examples/features/whatsapp.ts
  *
  * Then send messages to your Twilio WhatsApp number from your phone.
  */
@@ -29,7 +29,7 @@ import {
 } from 'twilio-agent-connect';
 
 // Load environment variables from parent directory
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });

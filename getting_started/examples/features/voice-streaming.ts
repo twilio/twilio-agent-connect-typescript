@@ -19,7 +19,7 @@ import {
   MemoryPromptBuilder,
 } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 
 const AGENT_INSTRUCTIONS =
   'You are a customer service agent speaking with a user over voice or SMS. ' +

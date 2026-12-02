@@ -13,7 +13,7 @@ import { Agent, run } from '@openai/agents';
 import type { AgentInputItem } from '@openai/agents';
 import { TAC, TACConfig, VoiceChannel, TACServer } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 
 const agent = new Agent({
   name: 'relay-only-agent',

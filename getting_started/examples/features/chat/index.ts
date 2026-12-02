@@ -36,7 +36,7 @@ import {
 } from 'twilio-agent-connect';
 
 // Load environment variables from parent directory
-config({ path: '../.env' });
+config({ path: new URL('../../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const CHAT_IDENTITY = 'ai-agent';
@@ -124,7 +124,7 @@ const server = new TACServer(tac, { messagingChannels: [chatChannel] });
 // Layer the chat UI routes onto the same Fastify instance TAC provides.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 await server.fastify.register(fastifyStatic, {
-  root: path.join(__dirname, '..', 'public'),
+  root: path.join(__dirname, 'public'),
   prefix: '/',
 });
 

@@ -28,7 +28,7 @@ import { config } from 'dotenv';
 import { TAC, TACConfig, VoiceChannel, TACServer } from 'twilio-agent-connect';
 import type { TwiMLRequest, VoiceTwiMLOptionsConversationRelay } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
 

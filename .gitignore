@@ -13,9 +13,6 @@ docs/
 .DS_Store
 *.log
 
-# Only ignore dist in examples, not root
-getting_started/examples/*/dist/
-
 # IDE
 .idea/
 .vscode/

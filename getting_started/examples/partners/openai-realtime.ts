@@ -28,14 +28,11 @@
  * - TWILIO_VOICE_PUBLIC_DOMAIN (your ngrok domain or similar)
  * - OPENAI_API_KEY
  *
- * Setup:
- *     npm install
- *
  * Usage:
- *     npm run dev                          # inbound only
+ *     npx tsx getting_started/examples/partners/openai-realtime.ts  # inbound only
  *     # also place an outbound call — make sure you have permission to call
  *     # this number; unsolicited calls risk the number being flagged as spam
- *     npm run dev -- --to +16505551234
+ *     npx tsx getting_started/examples/partners/openai-realtime.ts --to +16505551234
  */
 
 import { parseArgs } from 'node:util';
@@ -51,7 +48,7 @@ import {
 } from 'twilio-agent-connect';
 import type { TwiMLRequest } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 
 const { values: args } = parseArgs({
   options: {

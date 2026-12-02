@@ -27,7 +27,7 @@ import {
 } from 'twilio-agent-connect';
 
 // Load environment variables from parent directory
-config({ path: '../.env' });
+config({ path: new URL('.env', import.meta.url) });
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
 

@@ -17,14 +17,14 @@
  * TWILIO_API_SECRET, TWILIO_PHONE_NUMBER, TWILIO_VOICE_PUBLIC_DOMAIN
  *
  * Usage:
- *   npm run dev -- --to +16505551234
+ *   npx tsx getting_started/examples/features/voice-call-events.ts --to +16505551234
  */
 
 import { parseArgs } from 'node:util';
 import { config } from 'dotenv';
 import { TAC, TACConfig, VoiceChannel, TACServer } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 
 const { values } = parseArgs({
   options: { to: { type: 'string' } },
@@ -32,7 +32,9 @@ const { values } = parseArgs({
 });
 
 if (!values.to) {
-  console.error('Usage: npm run dev -- --to +16505551234');
+  console.error(
+    'Usage: npx tsx getting_started/examples/features/voice-call-events.ts --to +16505551234'
+  );
   process.exit(1);
 }
 const to = values.to;
