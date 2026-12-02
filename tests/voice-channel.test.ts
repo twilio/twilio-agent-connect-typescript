@@ -1979,69 +1979,105 @@ describe('VoiceChannel', () => {
       expect((voiceChannel as any).provider.streamTasks.has('CHdtmf_test123')).toBe(true);
     });
 
-    it('never logs the digit when the handler throws, and forwards the original error to onError', async () => {
+    describe('when the handler throws', () => {
       // A handler error can embed the digit in its message or stack; callers
       // type account numbers and PINs on the keypad.
-      const tac = await createTestTAC(getTestConfig());
-      mockOrchestratorLookup(tac);
-      const voiceChannel = new VoiceChannel(tac);
-      tac.registerChannel(voiceChannel);
-
-      const logger = voiceChannel.getLoggerInternal();
       const levels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const;
-      const logSpies = levels.map(level => vi.spyOn(logger, level));
 
-      const thrown = new Error('bad key 8 for account 4242');
-      voiceChannel.onDtmf(() => {
-        throw thrown;
-      });
-      const errors: { error: Error; context?: Record<string, unknown> }[] = [];
-      voiceChannel.on('error', (data: { error: Error; context?: Record<string, unknown> }) =>
-        errors.push(data)
-      );
+      const setup = async () => {
+        const tac = await createTestTAC(getTestConfig());
+        mockOrchestratorLookup(tac);
+        const voiceChannel = new VoiceChannel(tac);
+        tac.registerChannel(voiceChannel);
 
-      const mockWs = createMockWebSocket();
-      voiceChannel.handleWebSocketConnection(mockWs as any);
-      mockWs._emit('message', Buffer.from(setupMessage));
-      mockWs._emit('message', Buffer.from(promptMessage));
-      await new Promise(resolve => setTimeout(resolve, 10));
+        // TAC's logger (its default channel-error listener) and the
+        // channel's (shared by the ConversationRelay provider).
+        const loggers = [tac.logger, voiceChannel.getLoggerInternal()];
+        const logSpies = loggers.flatMap(logger => levels.map(level => vi.spyOn(logger, level)));
 
-      mockWs._emit('message', Buffer.from(dtmfMessage('8')));
-      await new Promise(resolve => setTimeout(resolve, 10));
+        const thrown = new Error('bad key 8 for account 4242');
+        voiceChannel.onDtmf(() => {
+          throw thrown;
+        });
 
-      const calls = logSpies.flatMap(spy => spy.mock.calls);
-      for (const args of calls) {
-        for (const arg of args) {
-          expect(arg).not.toBe(thrown);
-          if (arg && typeof arg === 'object') {
-            expect(arg).not.toHaveProperty('err');
-            expect(arg).not.toHaveProperty('stack');
-            expect(arg).not.toHaveProperty('digit');
+        const pressKey = async () => {
+          const mockWs = createMockWebSocket();
+          voiceChannel.handleWebSocketConnection(mockWs as any);
+          mockWs._emit('message', Buffer.from(setupMessage));
+          mockWs._emit('message', Buffer.from(promptMessage));
+          await new Promise(resolve => setTimeout(resolve, 10));
+          mockWs._emit('message', Buffer.from(dtmfMessage('8')));
+          await new Promise(resolve => setTimeout(resolve, 10));
+        };
+
+        const expectNoLeak = () => {
+          const calls = logSpies.flatMap(spy => spy.mock.calls);
+          expect(calls.length).toBeGreaterThan(0);
+          for (const args of calls) {
+            for (const arg of args) {
+              expect(arg).not.toBe(thrown);
+              if (arg && typeof arg === 'object') {
+                expect(arg).not.toHaveProperty('err', thrown);
+                expect(arg).not.toHaveProperty('stack');
+                expect(arg).not.toHaveProperty('digit');
+              }
+            }
+            const serialized = JSON.stringify(args);
+            expect(serialized).not.toContain('bad key');
+            expect(serialized).not.toContain('4242');
+            expect(serialized).not.toContain('"dtmf"');
+            expect(serialized).not.toContain('at ');
           }
-        }
-        const serialized = JSON.stringify(args);
-        expect(serialized).not.toContain('bad key');
-        expect(serialized).not.toContain('4242');
-        expect(serialized).not.toContain('"dtmf"');
-      }
+        };
 
-      const errorSpy = logSpies[levels.indexOf('error')]!;
-      expect(errorSpy).toHaveBeenCalledWith(
-        { conversation_id: 'CHdtmf_test123', call_sid: 'CA_dtmf_test', error_type: 'Error' },
-        'Error in DTMF callback'
-      );
+        return { tac, voiceChannel, thrown, pressKey, expectNoLeak };
+      };
 
-      expect(errors).toHaveLength(1);
-      expect(errors[0]!.error).toBe(thrown);
-      expect(errors[0]!.context).toEqual({
-        conversationId: 'CHdtmf_test123',
-        callSid: 'CA_dtmf_test',
-        channel: 'voice',
+      it("never logs the digit through TAC's default error listener", async () => {
+        const { tac, voiceChannel, pressKey, expectNoLeak } = await setup();
+        // No voiceChannel.on('error'): TAC's default listener stays in place.
+
+        await pressKey();
+
+        expectNoLeak();
+        expect(voiceChannel.getLoggerInternal().error).toHaveBeenCalledWith(
+          { conversation_id: 'CHdtmf_test123', call_sid: 'CA_dtmf_test', error_type: 'Error' },
+          'Error in DTMF callback'
+        );
+        // The default listener still reports it, by type only.
+        expect(tac.logger.error).toHaveBeenCalledWith(
+          {
+            err: { type: 'Error' },
+            conversationId: 'CHdtmf_test123',
+            callSid: 'CA_dtmf_test',
+            channel: 'voice',
+          },
+          'Channel error'
+        );
+        // The call carries on.
+        expect(voiceChannel.isConversationActive('CHdtmf_test123' as any)).toBe(true);
       });
-      expect(errors[0]!.context).not.toHaveProperty('message');
 
-      // The call carries on.
-      expect(voiceChannel.isConversationActive('CHdtmf_test123' as any)).toBe(true);
+      it("forwards the original error to the app's error callback without the raw message", async () => {
+        const { voiceChannel, thrown, pressKey, expectNoLeak } = await setup();
+        const errors: { error: Error; context?: Record<string, unknown> }[] = [];
+        voiceChannel.on('error', (data: { error: Error; context?: Record<string, unknown> }) =>
+          errors.push(data)
+        );
+
+        await pressKey();
+
+        expectNoLeak();
+        expect(errors).toHaveLength(1);
+        expect(errors[0]!.error).toBe(thrown);
+        expect(errors[0]!.error.message).toBe('bad key 8 for account 4242');
+        expect(errors[0]!.context).toEqual({
+          conversationId: 'CHdtmf_test123',
+          callSid: 'CA_dtmf_test',
+          channel: 'voice',
+        });
+        expect(voiceChannel.isConversationActive('CHdtmf_test123' as any)).toBe(true);
+      });
     });
 
     it('is a no-op when no handler is registered', async () => {

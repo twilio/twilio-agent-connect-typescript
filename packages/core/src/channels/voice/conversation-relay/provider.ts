@@ -28,7 +28,11 @@ import {
   callOptionsToCreateParams,
 } from '../../../types/index';
 import type { InitiateVoiceConversationResult } from '../../../types/conversation';
-import { maskAddress, redactTwimlParameters } from '../../../util/log-redaction';
+import {
+  markErrorTypeOnlyForLog,
+  maskAddress,
+  redactTwimlParameters,
+} from '../../../util/log-redaction';
 import { errorLogFields } from '../../../util/error-log-fields';
 import type { VoiceChannel } from '../channel';
 import { VoiceProvider } from '../provider';
@@ -658,11 +662,15 @@ export class ConversationRelayProvider extends VoiceProvider {
       });
     } catch (error) {
       // A handler error can embed the digit (e.g. `bad key ${digit}`) in its
-      // message or stack, so log only its type, never the error object. The
-      // app's `onError` still gets the original error, but not the raw
-      // WebSocket message, which carries the digit. Not rethrown: one bad
-      // keypress shouldn't end the call.
-      const err = error instanceof Error ? error : new Error(String(error));
+      // message or stack, so log only its type, never the error object. It is
+      // marked so TAC's default channel-error listener (which logs any error
+      // reaching `onError` when the app hasn't registered its own) logs only
+      // the type too. The app's `onError` still gets the original error, but
+      // not the raw WebSocket message, which carries the digit. Not rethrown:
+      // one bad keypress shouldn't end the call.
+      const err = markErrorTypeOnlyForLog(
+        error instanceof Error ? error : new Error(String(error))
+      );
       this.logger.error(
         { conversation_id: conversationId, call_sid: callSid, error_type: err.name },
         'Error in DTMF callback'
