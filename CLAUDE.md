@@ -177,6 +177,7 @@ CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, type
 - `/create-release-pr` (`.claude/skills/create-release-pr/`) bumps the version in `package.json` and opens a release PR. `.github/workflows/release.yml` publishes to npm (with provenance) when a GitHub release is published.
 - `/sync-to-python-sdk` (`.claude/skills/sync-to-python-sdk/`) ports a merged change to twilio-agent-connect-python. Behavior changes should land in both SDKs.
 - When creating PRs, read and fill in `.github/PULL_REQUEST_TEMPLATE.md`.
+- This is a public repository: never put internal issue-tracker references (ticket keys such as `ABC-123`, tracker URLs, ticket titles) in commit messages, PR titles or PR descriptions, even when the branch name, commit history or conversation mentions one. Describe the change itself, and link only public GitHub issues and PRs.
 
 ## Common Pitfalls
 
