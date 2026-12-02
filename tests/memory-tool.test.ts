@@ -111,6 +111,16 @@ describe('Memory Retrieval Tool', () => {
       await expect(tool.implementation({})).rejects.toThrow('No profile ID available for memory retrieval');
     });
 
+    it('should propagate retrieval errors instead of returning empty memory', async () => {
+      vi.mocked(mockMemoryClient.retrieveMemories).mockRejectedValue(
+        new Error('Failed to retrieve memories: Recall failed')
+      );
+
+      const tool = createMemoryRetrievalTool(mockMemoryClient, profileId);
+
+      await expect(tool.implementation({})).rejects.toThrow('Failed to retrieve memories: Recall failed');
+    });
+
     it('should return memory response with observations and summaries', async () => {
       const mockResponse: MemoryRetrievalResponse = {
         observations: [

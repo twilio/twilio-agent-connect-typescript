@@ -3,7 +3,6 @@ import {
   MemoryRetrievalRequest,
   MemoryRetrievalRequestSchema,
   MemoryRetrievalResponse,
-  EMPTY_MEMORY_RESPONSE,
   ObservationInfoSchema,
   SummaryInfoSchema,
   MemoryCommunicationSchema,
@@ -48,7 +47,10 @@ export class MemoryClient extends BaseClient {
    *
    * @param profileId - The profile ID to retrieve memories for
    * @param request - Optional request parameters for filtering results
-   * @returns Promise containing memory retrieval response
+   * @returns Promise containing memory retrieval response. Individual invalid
+   *   items are dropped (and logged); the valid ones are kept.
+   * @throws Error if the request is invalid, the Recall request fails, or the
+   *   response is not a JSON object
    */
   public async retrieveMemories(
     profileId: string,
@@ -97,15 +99,8 @@ export class MemoryClient extends BaseClient {
         'Raw memory response received'
       );
 
-      if (data === null || typeof data !== 'object') {
-        this.logger.warn(
-          {
-            profile_id: profileId,
-            memory_store_id: this.storeId,
-          },
-          'Invalid memory response format'
-        );
-        return EMPTY_MEMORY_RESPONSE;
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        throw new Error('Invalid memory response format');
       }
 
       // Parse each item independently so a single malformed entry (e.g. an
@@ -145,15 +140,10 @@ export class MemoryClient extends BaseClient {
 
       return { observations, summaries, communications };
     } catch (error) {
-      this.logger.warn(
-        {
-          error: error instanceof Error ? error.message : String(error),
-          profile_id: profileId,
-          memory_store_id: this.storeId,
-        },
-        'Memory retrieval error'
+      throw new Error(
+        `Failed to retrieve memories: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error }
       );
-      return EMPTY_MEMORY_RESPONSE;
     }
   }
 

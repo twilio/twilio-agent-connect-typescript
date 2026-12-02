@@ -261,6 +261,18 @@ describe('MemoryClient', () => {
       createdAt: '2024-01-01T00:00:00Z',
     });
 
+    it.each([
+      ['an HTTP error', 503, { message: 'Service unavailable' }],
+      ['a non-JSON body', 200, 'not json'],
+      ['a non-object body', 200, ['not', 'an', 'object']],
+    ])('should reject on %s', async (_name, status, body) => {
+      mockAdapter.onPost(recallUrl).reply(status, body);
+
+      await expect(
+        memoryClient.retrieveMemories('mem_profile_00000000000000000000000001')
+      ).rejects.toThrow(/Failed to retrieve memories/);
+    });
+
     it('should parse a communication whose participant type is UNKNOWN', async () => {
       const mockResponse = {
         observations: [],
