@@ -462,6 +462,19 @@ export class VoiceChannel extends BaseChannel {
   }
 
   /**
+   * Find TAC's agent participant at `address` on VOICE. Forwards to
+   * {@link findVoiceAgent}.
+   *
+   * @internal
+   */
+  public findVoiceAgentInternal(
+    participants: ConversationParticipant[],
+    address: string
+  ): ConversationParticipant | undefined {
+    return VoiceChannel.findVoiceAgent(participants, address);
+  }
+
+  /**
    * Start tracking a call's session. Forwards to {@link startConversation}.
    *
    * @internal

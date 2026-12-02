@@ -2883,6 +2883,95 @@ describe('VoiceChannel', () => {
     });
   });
 
+  describe('agent resolution', () => {
+    const DEFAULT = '+15551234567';
+    const OTHER = '+15555555550';
+    const UNCONFIGURED = '+15555555551';
+    const agentOn = (address: string) => ({
+      id: `PA_${address}`,
+      type: 'AI_AGENT',
+      addresses: [{ channel: 'VOICE', address }],
+    });
+
+    const connectCall = async (setup: { from: string; to: string; direction?: string }) => {
+      const tac = await createTestTAC({
+        accountSid: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+        authToken: 'test_token',
+        apiKey: 'SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+        apiSecret: 'test_secret',
+        phoneNumber: DEFAULT,
+        phoneNumbers: [DEFAULT, OTHER],
+        conversationConfigurationId: 'conv_configuration_01kbjqhn79f0fvwfsxqzd5nqhd',
+      });
+      const voiceChannel = new VoiceChannel(tac);
+      vi.spyOn(tac.getConversationClient(), 'listConversations').mockResolvedValue([
+        { id: 'CHagent_test', status: 'ACTIVE' },
+      ] as any);
+      vi.spyOn(tac.getConversationClient(), 'listParticipants').mockResolvedValue([
+        agentOn(DEFAULT),
+        agentOn(OTHER),
+        agentOn(UNCONFIGURED),
+      ] as any);
+      tac.registerChannel(voiceChannel);
+
+      const handlers: Record<string, ((...args: any[]) => void)[]> = {};
+      const mockWs = {
+        on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+          (handlers[event] ??= []).push(handler);
+        }),
+        send: vi.fn(),
+        close: vi.fn(),
+        readyState: 1,
+      };
+      const emit = (message: unknown) =>
+        handlers.message?.forEach(h => h(Buffer.from(JSON.stringify(message))));
+
+      voiceChannel.handleWebSocketConnection(mockWs as any);
+      emit({
+        type: 'setup',
+        sessionId: 'sess_agent',
+        callSid: 'CA_agent',
+        direction: 'inbound',
+        callType: 'PSTN',
+        callStatus: 'in-progress',
+        accountSid: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+        ...setup,
+      });
+      emit({ type: 'prompt', voicePrompt: 'Hello', last: true });
+      await new Promise(resolve => setTimeout(resolve, 50));
+
+      return voiceChannel.getConversationSession('CHagent_test' as any);
+    };
+
+    it('resolves the agent on the dialed configured number', async () => {
+      const session = await connectCall({ from: '+15559876543', to: OTHER });
+      expect(session?.aiAgentInfo).toEqual({ address: OTHER, participantId: `PA_${OTHER}` });
+    });
+
+    it('resolves the agent on the caller ID for an outbound call', async () => {
+      const session = await connectCall({
+        from: OTHER,
+        to: '+15559876543',
+        direction: 'outbound-api',
+      });
+      expect(session?.aiAgentInfo?.address).toBe(OTHER);
+    });
+
+    it('leaves the agent unresolved for an unconfigured dialed number', async () => {
+      const session = await connectCall({ from: '+15559876543', to: UNCONFIGURED });
+      expect(session).toBeDefined();
+      expect(session?.aiAgentInfo).toBeUndefined();
+    });
+
+    it.each(['sip:agent@example.com', 'client:agent', 'SIP:agent@example.com'])(
+      'uses the default number for %s',
+      async to => {
+        const session = await connectCall({ from: '+15559876543', to });
+        expect(session?.aiAgentInfo?.address).toBe(DEFAULT);
+      }
+    );
+  });
+
   describe('ConversationRelay attribute emission', () => {
     // Exercises the merged-VoiceTwiMLOptionsConversationRelay emit path via
     // handleIncomingCall + defaultTwimlOptions. The widened options surface
