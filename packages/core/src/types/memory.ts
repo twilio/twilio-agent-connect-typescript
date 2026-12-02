@@ -135,14 +135,17 @@ export const SessionInfoSchema = z.object({
 export type SessionInfo = z.infer<typeof SessionInfoSchema>;
 
 /**
- * Individual observation extracted from conversations
+ * Individual observation extracted from conversations.
+ *
+ * Timestamps are kept as strings without format validation, so an entry with
+ * a timestamp in an unexpected format (such as a `+00:00` offset) isn't dropped.
  */
 export const ObservationInfoSchema = z.object({
   id: z.string(),
   content: z.string(),
-  createdAt: z.iso.datetime(),
-  occurredAt: z.iso.datetime().optional(),
-  updatedAt: z.iso.datetime().optional(),
+  createdAt: z.string(),
+  occurredAt: z.string().optional(),
+  updatedAt: z.string().optional(),
   conversationIds: z.array(z.string()).nullable().optional(),
   source: z.string().optional(),
 });
@@ -150,13 +153,15 @@ export const ObservationInfoSchema = z.object({
 export type ObservationInfo = z.infer<typeof ObservationInfoSchema>;
 
 /**
- * Conversation summary information
+ * Conversation summary information.
+ *
+ * Timestamps are kept as strings without format validation, like observations.
  */
 export const SummaryInfoSchema = z.object({
   id: z.string(),
   content: z.string(),
-  createdAt: z.iso.datetime(),
-  updatedAt: z.iso.datetime().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string().optional(),
   conversationIds: z.array(z.string()).optional(),
 });
 

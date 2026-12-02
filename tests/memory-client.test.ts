@@ -319,6 +319,52 @@ describe('MemoryClient', () => {
       expect(result.communications[0]!.id).toBe('comm_valid');
     });
 
+    it('should keep observations and summaries with offset timestamps or no updatedAt', async () => {
+      const mockResponse = {
+        observations: [
+          {
+            id: 'obs_offset',
+            content: 'offset timestamps',
+            createdAt: '2026-01-01T00:00:00+00:00',
+            updatedAt: '2026-01-01T00:00:00+00:00',
+            occurredAt: '2026-01-01T00:00:00+00:00',
+          },
+          {
+            id: 'obs_no_updated_at',
+            content: 'no updatedAt',
+            createdAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+        summaries: [
+          {
+            id: 'sum_offset',
+            content: 'offset timestamps',
+            createdAt: '2026-01-01T00:00:00+00:00',
+            updatedAt: '2026-01-01T00:00:00+00:00',
+          },
+          {
+            id: 'sum_no_updated_at',
+            content: 'no updatedAt',
+            createdAt: '2026-01-01T00:00:00Z',
+          },
+        ],
+        communications: [],
+      };
+
+      mockAdapter.onPost(recallUrl).reply(200, mockResponse);
+
+      const result = await memoryClient.retrieveMemories(
+        'mem_profile_00000000000000000000000001'
+      );
+
+      expect(result.observations.map(o => o.id)).toEqual(['obs_offset', 'obs_no_updated_at']);
+      expect(result.observations[0]!.createdAt).toBe('2026-01-01T00:00:00+00:00');
+      expect(result.observations[1]!.updatedAt).toBeUndefined();
+      expect(result.summaries.map(s => s.id)).toEqual(['sum_offset', 'sum_no_updated_at']);
+      expect(result.summaries[0]!.createdAt).toBe('2026-01-01T00:00:00+00:00');
+      expect(result.summaries[1]!.updatedAt).toBeUndefined();
+    });
+
     it('should warn when a present field is not an array', async () => {
       const warnSpy = vi.spyOn((memoryClient as any).logger, 'warn');
       const mockResponse = {
