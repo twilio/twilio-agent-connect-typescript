@@ -325,6 +325,11 @@ export class VoiceChannel extends BaseChannel {
    * cancel in-flight streaming on their own — that's a separate `interrupt`
    * message, sent when `interruptible` includes `dtmf`.
    *
+   * If the handler throws, TAC logs only the error's type (never the error
+   * itself, whose message or stack may hold the digit), passes the original
+   * error to `onError` with `{ conversationId, callSid, channel }` as context,
+   * and the call continues.
+   *
    * @example
    * ```typescript
    * const digits = new Map<string, string>();
@@ -505,6 +510,16 @@ export class VoiceChannel extends BaseChannel {
    */
   public handleErrorInternal(error: Error, context?: Record<string, unknown>): void {
     this.handleError(error, context);
+  }
+
+  /**
+   * Deliver an error to the channel's `onError` callback without logging it.
+   * Forwards to `BaseChannel.emitError`; the caller logs a scrubbed form itself.
+   *
+   * @internal
+   */
+  public emitErrorInternal(error: Error, context?: Record<string, unknown>): void {
+    this.emitError(error, context);
   }
 
   private getTwilioClient(): ReturnType<typeof Twilio> {

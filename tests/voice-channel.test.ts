@@ -1979,6 +1979,71 @@ describe('VoiceChannel', () => {
       expect((voiceChannel as any).provider.streamTasks.has('CHdtmf_test123')).toBe(true);
     });
 
+    it('never logs the digit when the handler throws, and forwards the original error to onError', async () => {
+      // A handler error can embed the digit in its message or stack; callers
+      // type account numbers and PINs on the keypad.
+      const tac = await createTestTAC(getTestConfig());
+      mockOrchestratorLookup(tac);
+      const voiceChannel = new VoiceChannel(tac);
+      tac.registerChannel(voiceChannel);
+
+      const logger = voiceChannel.getLoggerInternal();
+      const levels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const;
+      const logSpies = levels.map(level => vi.spyOn(logger, level));
+
+      const thrown = new Error('bad key 8 for account 4242');
+      voiceChannel.onDtmf(() => {
+        throw thrown;
+      });
+      const errors: { error: Error; context?: Record<string, unknown> }[] = [];
+      voiceChannel.on('error', (data: { error: Error; context?: Record<string, unknown> }) =>
+        errors.push(data)
+      );
+
+      const mockWs = createMockWebSocket();
+      voiceChannel.handleWebSocketConnection(mockWs as any);
+      mockWs._emit('message', Buffer.from(setupMessage));
+      mockWs._emit('message', Buffer.from(promptMessage));
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      mockWs._emit('message', Buffer.from(dtmfMessage('8')));
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      const calls = logSpies.flatMap(spy => spy.mock.calls);
+      for (const args of calls) {
+        for (const arg of args) {
+          expect(arg).not.toBe(thrown);
+          if (arg && typeof arg === 'object') {
+            expect(arg).not.toHaveProperty('err');
+            expect(arg).not.toHaveProperty('stack');
+            expect(arg).not.toHaveProperty('digit');
+          }
+        }
+        const serialized = JSON.stringify(args);
+        expect(serialized).not.toContain('bad key');
+        expect(serialized).not.toContain('4242');
+        expect(serialized).not.toContain('"dtmf"');
+      }
+
+      const errorSpy = logSpies[levels.indexOf('error')]!;
+      expect(errorSpy).toHaveBeenCalledWith(
+        { conversation_id: 'CHdtmf_test123', call_sid: 'CA_dtmf_test', error_type: 'Error' },
+        'Error in DTMF callback'
+      );
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]!.error).toBe(thrown);
+      expect(errors[0]!.context).toEqual({
+        conversationId: 'CHdtmf_test123',
+        callSid: 'CA_dtmf_test',
+        channel: 'voice',
+      });
+      expect(errors[0]!.context).not.toHaveProperty('message');
+
+      // The call carries on.
+      expect(voiceChannel.isConversationActive('CHdtmf_test123' as any)).toBe(true);
+    });
+
     it('is a no-op when no handler is registered', async () => {
       const tac = await createTestTAC(getTestConfig());
       mockOrchestratorLookup(tac);

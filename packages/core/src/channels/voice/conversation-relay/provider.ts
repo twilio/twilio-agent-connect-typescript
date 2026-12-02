@@ -649,12 +649,30 @@ export class ConversationRelayProvider extends VoiceProvider {
       ? this.channel.getConversationSession(conversationId)
       : undefined;
 
-    await voiceCallbacks.onDtmf({
-      conversationId: conversationId ?? undefined,
-      callSid: callSid ?? undefined,
-      digit,
-      ...(session !== undefined && { session }),
-    });
+    try {
+      await voiceCallbacks.onDtmf({
+        conversationId: conversationId ?? undefined,
+        callSid: callSid ?? undefined,
+        digit,
+        ...(session !== undefined && { session }),
+      });
+    } catch (error) {
+      // A handler error can embed the digit (e.g. `bad key ${digit}`) in its
+      // message or stack, so log only its type, never the error object. The
+      // app's `onError` still gets the original error, but not the raw
+      // WebSocket message, which carries the digit. Not rethrown: one bad
+      // keypress shouldn't end the call.
+      const err = error instanceof Error ? error : new Error(String(error));
+      this.logger.error(
+        { conversation_id: conversationId, call_sid: callSid, error_type: err.name },
+        'Error in DTMF callback'
+      );
+      this.channel.emitErrorInternal(err, {
+        conversationId,
+        callSid,
+        channel: this.channel.channelType,
+      });
+    }
   }
 
   /**
