@@ -85,8 +85,8 @@ export type CallEndedHandler = (session: ConversationSession) => Promise<void> |
 /** One ConversationRelay keypress, as delivered to a {@link DtmfHandler}. */
 export interface DtmfEvent {
   /**
-   * Undefined only when the keypress beat conversation setup: `dtmf` before
-   * ConversationRelay's `setup`, or an orchestrated-mode lookup that failed.
+   * Undefined only when the keypress has no conversation: it arrived before
+   * ConversationRelay's `setup`, or an orchestrated-mode lookup failed.
    */
   conversationId: ConversationId | undefined;
   /** Undefined only before ConversationRelay's `setup` message. */
@@ -317,18 +317,20 @@ export class VoiceChannel extends BaseChannel {
    *
    * Requires `dtmfDetection: true` on the ConversationRelay config — without it
    * Twilio sends nothing and this never fires. Digits aren't buffered, so
-   * accumulating a multi-digit entry is the handler's job.
+   * accumulating a multi-digit entry (an account number, a PIN) is the
+   * handler's job.
    *
    * A keypress initializes the conversation just as a prompt does, since a
-   * caller can type without ever speaking; if that fails the digit still
-   * arrives, with `conversationId` and `session` undefined. Keypresses don't
-   * cancel in-flight streaming on their own — that's a separate `interrupt`
-   * message, sent when `interruptible` includes `dtmf`.
+   * caller can type without ever speaking, so `sendResponse` works on it right
+   * away. If that initialization fails the digit still arrives, with
+   * `conversationId` and `session` undefined. Keypresses don't cancel
+   * in-flight streaming on their own — that's a separate `interrupt` message,
+   * sent when `interruptible` includes `dtmf`.
    *
    * If the handler throws, TAC logs only the error's type (never the error
    * itself, whose message or stack may hold the digit), passes the original
    * error to `onError` with `{ conversationId, callSid, channel }` as context,
-   * and the call continues.
+   * and the call continues. TAC never logs the digit.
    *
    * @example
    * ```typescript
