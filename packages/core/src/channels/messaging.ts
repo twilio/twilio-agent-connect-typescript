@@ -36,6 +36,8 @@ import { elapsedMs } from '../util/timestamps';
  * CUSTOMER, …) is someone else's assignment.
  */
 const AGENT_TYPES = new Set<string>(['AGENT', 'AI_AGENT']);
+// RCS can't be bridged and v1 chat participants carry no messaging binding.
+const V1_BRIDGE_LOOKUP_CHANNELS = new Set<string>(['SMS', 'WHATSAPP']);
 
 /** `errorLogFields` for the HTTP error a client method wrapped as `cause`. */
 function wrappedErrorLogFields(error: unknown): Record<string, unknown> {
@@ -725,32 +727,24 @@ export abstract class MessagingChannel extends BaseChannel {
           r => r.address !== undefined && this.isDefaultAgentAddress(r.address)
         )?.address;
         if (matched === undefined) {
-          const maskedRecipients = channelRecipients.map(r => maskAddress(r.address ?? ''));
-          const error = new Error('Inbound message to an unconfigured agent address; dropped');
-          error.name = 'UnconfiguredAgentAddressError';
-          this.logger.error(
-            {
-              conversation_id: conversationId,
-              channel: channelName,
-              recipients: maskedRecipients,
-            },
-            "Inbound message addressed to a number not in this channel's configured set; dropping"
+          this.dropUnconfiguredInbound(
+            conversationId,
+            channelRecipients.map(r => r.address ?? '')
           );
-          this.handleError(error, {
-            conversation_id: conversationId,
-            channel: channelName,
-            dropped_inbound: true,
-            recipients: maskedRecipients,
-          });
           return;
         }
         inboundAgentAddress = matched;
       } else {
-        inboundAgentAddress = await this.v1BridgeAgentAddress(
+        const proxyAddress = await this.v1BridgeProxyAddress(
           conversationId,
           payload.data?.channelId,
           author
         );
+        if (proxyAddress !== undefined && !this.isDefaultAgentAddress(proxyAddress)) {
+          this.dropUnconfiguredInbound(conversationId, [proxyAddress]);
+          return;
+        }
+        inboundAgentAddress = proxyAddress;
       }
     }
 
@@ -842,9 +836,15 @@ export abstract class MessagingChannel extends BaseChannel {
     // than waste an LLM turn on an un-replyable conversation. Running it every
     // message is free: it reuses the list above, and the happy-path row issues
     // no writes.
-    const recipientParticipantIds = (payload.data?.recipients ?? [])
-      .filter(r => r.channel === channel && r.participantId)
-      .map(r => r.participantId as string);
+    // Only the bridge leaves an agent at the wrong number. On other grouped
+    // conversations a recipient agent at another address may be serving
+    // another of TAC's numbers, so it must not be moved.
+    const recipientParticipantIds =
+      this.deriveInboundAgentFromRecipients && this.isV1BridgedConversation(payload.data?.channelId)
+        ? (payload.data?.recipients ?? [])
+            .filter(r => r.channel === channel && r.participantId)
+            .map(r => r.participantId as string)
+        : [];
     const resolved = await this.reconcileParticipants(
       session,
       participants,
@@ -1163,16 +1163,45 @@ export abstract class MessagingChannel extends BaseChannel {
    * the conversation isn't bridged or the number can't be read, leaving the
    * caller's fallback in place.
    */
-  private async v1BridgeAgentAddress(
+  private isV1BridgedConversation(channelId: string | undefined): channelId is string {
+    return (
+      this.tac.getConversationsV1BridgeServiceId() !== undefined &&
+      channelId?.startsWith('CH') === true
+    );
+  }
+
+  private dropUnconfiguredInbound(conversationId: ConversationId, recipients: string[]): void {
+    const channel = this.getChannelName();
+    const maskedRecipients = recipients.map(maskAddress);
+    const error = new Error('Inbound message to an unconfigured agent address; dropped');
+    error.name = 'UnconfiguredAgentAddressError';
+    this.logger.error(
+      { conversation_id: conversationId, channel, recipients: maskedRecipients },
+      "Inbound message addressed to a number not in this channel's configured set; dropping"
+    );
+    this.handleError(error, {
+      conversation_id: conversationId,
+      channel,
+      dropped_inbound: true,
+      recipients: maskedRecipients,
+    });
+  }
+
+  /**
+   * The address the customer messaged on a bridged conversation, read from
+   * the v1 conversation's participants. `undefined` when it can't be read, so
+   * the caller falls back as it would without the bridge.
+   */
+  private async v1BridgeProxyAddress(
     conversationId: ConversationId,
     channelId: string | undefined,
     authorAddress: string
   ): Promise<string | undefined> {
+    const channel = this.getChannelName();
     const serviceId = this.tac.getConversationsV1BridgeServiceId();
-    if (!serviceId || !channelId?.startsWith('CH')) {
+    if (!V1_BRIDGE_LOOKUP_CHANNELS.has(channel) || !serviceId || !channelId?.startsWith('CH')) {
       return undefined;
     }
-    const channel = this.getChannelName();
 
     let v1Participants: V1ConversationParticipant[];
     try {
@@ -1197,14 +1226,6 @@ export abstract class MessagingChannel extends BaseChannel {
       );
       return undefined;
     }
-    if (!this.isDefaultAgentAddress(proxyAddress)) {
-      this.logger.warn(
-        { conversation_id: conversationId, channel, proxy_address: maskAddress(proxyAddress) },
-        'v1 bridge proxy address is not a configured agent address; falling back'
-      );
-      return undefined;
-    }
-
     this.logger.info(
       { conversation_id: conversationId, channel, agent_address: maskAddress(proxyAddress) },
       'Resolved agent address from the v1 bridge'
