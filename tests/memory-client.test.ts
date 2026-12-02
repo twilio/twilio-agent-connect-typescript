@@ -6,7 +6,6 @@ import MockAdapter from 'axios-mock-adapter';
 
 describe('MemoryClient', () => {
   const getTestConfig = () => ({
-
     accountSid: 'ACtest123',
     authToken: 'test_token_123',
     apiKey: 'test_api_key',
@@ -40,10 +39,7 @@ describe('MemoryClient', () => {
         .onPost('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/Lookup')
         .reply(200, mockResponse);
 
-      const result = await memoryClient.lookupProfile(
-        'phone',
-        '+1 (317) 555-6789'
-      );
+      const result = await memoryClient.lookupProfile('phone', '+1 (317) 555-6789');
 
       expect(result).toEqual(mockResponse);
     });
@@ -53,9 +49,9 @@ describe('MemoryClient', () => {
         .onPost('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/Lookup')
         .reply(500);
 
-      await expect(
-        memoryClient.lookupProfile('phone', '+1234567890')
-      ).rejects.toThrow(/Failed to lookup profile/);
+      await expect(memoryClient.lookupProfile('phone', '+1234567890')).rejects.toThrow(
+        /Failed to lookup profile/
+      );
     });
   });
 
@@ -68,12 +64,12 @@ describe('MemoryClient', () => {
       };
 
       mockAdapter
-        .onGet('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/mem_profile_00000000000000000000000001')
+        .onGet(
+          '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/mem_profile_00000000000000000000000001'
+        )
         .reply(200, mockResponse);
 
-      const result = await memoryClient.getProfile(
-        'mem_profile_00000000000000000000000001'
-      );
+      const result = await memoryClient.getProfile('mem_profile_00000000000000000000000001');
 
       expect(result).toEqual(mockResponse);
     });
@@ -92,17 +88,18 @@ describe('MemoryClient', () => {
         )
         .reply(200, mockResponse);
 
-      const result = await memoryClient.getProfile(
-        'mem_profile_00000000000000000000000001',
-        ['group1']
-      );
+      const result = await memoryClient.getProfile('mem_profile_00000000000000000000000001', [
+        'group1',
+      ]);
 
       expect(result).toEqual(mockResponse);
     });
 
     it('should handle API errors', async () => {
       mockAdapter
-        .onGet('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/mem_profile_00000000000000000000000001')
+        .onGet(
+          '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/mem_profile_00000000000000000000000001'
+        )
         .reply(404);
 
       await expect(
@@ -115,7 +112,7 @@ describe('MemoryClient', () => {
     it('should POST traits to /Profiles and return the id', async () => {
       mockAdapter
         .onPost('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles')
-        .reply(202, { id: 'mem_profile_00000000000000000000000001' });
+        .reply(202, { id: 'mem_profile_00000000000000000000000001', message: 'Accepted' });
 
       const result = await memoryClient.createProfile({
         Contact: { phone: '+13175551234' },
@@ -136,13 +133,11 @@ describe('MemoryClient', () => {
 
       await expect(
         memoryClient.createProfile({ Contact: { phone: '+13175551234' } })
-      ).rejects.toThrow(/CreateProfile response missing 'id' field/);
+      ).rejects.toThrow(/Invalid CreateProfile response: id:/);
     });
 
     it('should surface HTTP errors', async () => {
-      mockAdapter
-        .onPost('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles')
-        .reply(500);
+      mockAdapter.onPost('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles').reply(500);
 
       await expect(
         memoryClient.createProfile({ Contact: { phone: '+13175551234' } })
@@ -161,7 +156,7 @@ describe('MemoryClient', () => {
         'mem_profile_00000000000000000000000001',
         'Customer prefers email contact',
         'conversation-intelligence',
-        ['conv_1'],
+        ['conv_conversation_00000000000000000000000001'],
         '2024-01-01T00:00:00Z'
       );
 
@@ -174,7 +169,7 @@ describe('MemoryClient', () => {
             content: 'Customer prefers email contact',
             source: 'conversation-intelligence',
             occurredAt: '2024-01-01T00:00:00Z',
-            conversationIds: ['conv_1'],
+            conversationIds: ['conv_conversation_00000000000000000000000001'],
           },
         ],
       });
@@ -235,10 +230,7 @@ describe('MemoryClient', () => {
       mockAdapter.onPost(observationsUrl).reply(500);
 
       await expect(
-        memoryClient.createObservation(
-          'mem_profile_00000000000000000000000001',
-          'Some observation'
-        )
+        memoryClient.createObservation('mem_profile_00000000000000000000000001', 'Some observation')
       ).rejects.toThrow(/Failed to create observation/);
     });
   });
@@ -247,16 +239,19 @@ describe('MemoryClient', () => {
     const recallUrl =
       '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/mem_profile_00000000000000000000000001/Recall';
 
-    const makeCommunication = (id: string, authorType: string) => ({
-      id,
+    const ttid = (n: number) => String(n).padStart(26, '0');
+    const meta = { queryTime: 12 };
+
+    const makeCommunication = (n: number, authorType: string) => ({
+      id: `conv_communication_${ttid(n)}`,
       author: {
-        id: `participant_${id}`,
+        id: `conv_participant_${ttid(n)}`,
         name: 'Participant',
         address: 'someone@example.com',
         channel: 'EMAIL',
         type: authorType,
       },
-      content: { text: `content ${id}` },
+      content: { text: `content ${n}` },
       recipients: [],
       createdAt: '2024-01-01T00:00:00Z',
     });
@@ -265,6 +260,18 @@ describe('MemoryClient', () => {
       ['an HTTP error', 503, { message: 'Service unavailable' }],
       ['a non-JSON body', 200, 'not json'],
       ['a non-object body', 200, ['not', 'an', 'object']],
+      ['a body without meta', 200, { observations: [], summaries: [], communications: [] }],
+      ['a body without summaries', 200, { observations: [], communications: [], meta }],
+      [
+        'a body with more than 100 observations',
+        200,
+        {
+          observations: Array.from({ length: 101 }, () => ({})),
+          summaries: [],
+          communications: [],
+          meta,
+        },
+      ],
     ])('should reject on %s', async (_name, status, body) => {
       mockAdapter.onPost(recallUrl).reply(status, body);
 
@@ -277,14 +284,13 @@ describe('MemoryClient', () => {
       const mockResponse = {
         observations: [],
         summaries: [],
-        communications: [makeCommunication('comm_1', 'UNKNOWN')],
+        communications: [makeCommunication(1, 'UNKNOWN')],
+        meta,
       };
 
       mockAdapter.onPost(recallUrl).reply(200, mockResponse);
 
-      const result = await memoryClient.retrieveMemories(
-        'mem_profile_00000000000000000000000001'
-      );
+      const result = await memoryClient.retrieveMemories('mem_profile_00000000000000000000000001');
 
       expect(result.communications).toHaveLength(1);
       expect(result.communications[0]!.author.type).toBe('UNKNOWN');
@@ -294,53 +300,69 @@ describe('MemoryClient', () => {
       const mockResponse = {
         observations: [
           {
-            id: 'obs_valid',
+            id: `mem_observation_${ttid(1)}`,
             content: 'valid observation',
+            source: 'conversation-intelligence',
+            occurredAt: '2024-01-01T00:00:00+00:00',
             createdAt: '2024-01-01T00:00:00Z',
+            updatedAt: '2024-01-01T00:00:00Z',
+            score: 0.9,
           },
-          { id: 'obs_invalid', createdAt: 'not-a-date' },
+          { id: `mem_observation_${ttid(2)}`, createdAt: 'not-a-date' },
         ],
-        summaries: [],
+        summaries: [
+          {
+            id: `mem_summary_${ttid(1)}`,
+            content: 'valid summary',
+            conversationId: `conv_conversation_${ttid(1)}`,
+            occurredAt: '2024-01-01T00:00:00Z',
+            createdAt: '2024-01-01T00:00:00Z',
+            updatedAt: '2024-01-01T00:00:00Z',
+          },
+          // Not in the spec: summaries carry a single conversationId.
+          {
+            id: `mem_summary_${ttid(2)}`,
+            content: 'summary with conversationIds',
+            conversationIds: [`conv_conversation_${ttid(1)}`],
+            occurredAt: '2024-01-01T00:00:00Z',
+            createdAt: '2024-01-01T00:00:00Z',
+            updatedAt: '2024-01-01T00:00:00Z',
+          },
+        ],
         communications: [
-          makeCommunication('comm_valid', 'CUSTOMER'),
-          { id: 'comm_invalid', author: null },
+          makeCommunication(1, 'CUSTOMER'),
+          { ...makeCommunication(2, 'CUSTOMER'), id: 'comm_not_a_ttid' },
+          { id: `conv_communication_${ttid(3)}`, author: null },
         ],
+        meta,
       };
 
       mockAdapter.onPost(recallUrl).reply(200, mockResponse);
 
-      const result = await memoryClient.retrieveMemories(
-        'mem_profile_00000000000000000000000001'
-      );
+      const result = await memoryClient.retrieveMemories('mem_profile_00000000000000000000000001');
 
       expect(result.observations).toHaveLength(1);
-      expect(result.observations[0]!.id).toBe('obs_valid');
+      expect(result.observations[0]!.id).toBe(`mem_observation_${ttid(1)}`);
+      expect(result.observations[0]!.score).toBe(0.9);
+      expect(result.summaries).toHaveLength(1);
+      expect(result.summaries[0]!.conversationId).toBe(`conv_conversation_${ttid(1)}`);
       expect(result.communications).toHaveLength(1);
-      expect(result.communications[0]!.id).toBe('comm_valid');
+      expect(result.communications[0]!.id).toBe(`conv_communication_${ttid(1)}`);
     });
 
-    it('should warn when a present field is not an array', async () => {
-      const warnSpy = vi.spyOn((memoryClient as any).logger, 'warn');
+    it('should reject when a field the spec requires is not an array', async () => {
       const mockResponse = {
         observations: { unexpected: 'shape' },
         summaries: [],
         communications: [],
+        meta,
       };
 
       mockAdapter.onPost(recallUrl).reply(200, mockResponse);
 
-      const result = await memoryClient.retrieveMemories(
-        'mem_profile_00000000000000000000000001'
-      );
-
-      expect(result.observations).toHaveLength(0);
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          item_type: 'observation',
-          received_type: 'object',
-        }),
-        expect.stringContaining('non-array value')
-      );
+      await expect(
+        memoryClient.retrieveMemories('mem_profile_00000000000000000000000001')
+      ).rejects.toThrow(/expected an array of observation items, got object/);
     });
 
     it('should cap per-item warnings and emit an invalid_count summary', async () => {
@@ -353,13 +375,12 @@ describe('MemoryClient', () => {
         observations: invalidObservations,
         summaries: [],
         communications: [],
+        meta,
       };
 
       mockAdapter.onPost(recallUrl).reply(200, mockResponse);
 
-      const result = await memoryClient.retrieveMemories(
-        'mem_profile_00000000000000000000000001'
-      );
+      const result = await memoryClient.retrieveMemories('mem_profile_00000000000000000000000001');
 
       expect(result.observations).toHaveLength(0);
 

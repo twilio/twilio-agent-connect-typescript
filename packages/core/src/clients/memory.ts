@@ -1,21 +1,27 @@
 import { z } from 'zod';
 import {
   MemoryRetrievalRequest,
+  MemoryRetrievalMetaSchema,
   MemoryRetrievalRequestSchema,
   MemoryRetrievalResponse,
   ObservationInfoSchema,
   SummaryInfoSchema,
   MemoryCommunicationSchema,
+  ProfileLookupRequestSchema,
   ProfileLookupResponse,
   ProfileLookupResponseSchema,
   ProfileResponse,
   ProfileResponseSchema,
   ObservationCreateRequest,
   CreateObservationsRequest,
+  CreateObservationsRequestSchema,
   CreateObservationResponse,
   CreateObservationResponseSchema,
   CreateConversationSummariesResponse,
   CreateConversationSummariesResponseSchema,
+  CreateProfileRequestSchema,
+  CreateProfileResponseSchema,
+  CreateSummariesRequestSchema,
 } from '../types';
 import { TACConfig } from '../lib/config';
 import { Logger } from '../lib/logger';
@@ -103,9 +109,14 @@ export class MemoryClient extends BaseClient {
         throw new Error('Invalid memory response format');
       }
 
-      // Parse each item independently so a single malformed entry (e.g. an
-      // unrecognized enum value) doesn't discard the entire response.
+      // The spec requires `meta.queryTime` and the three arrays. Items are then
+      // parsed one by one so a single malformed entry (e.g. an unrecognized enum
+      // value) doesn't discard the entire response.
       const response = data as Record<string, unknown>;
+      const meta = MemoryRetrievalMetaSchema.safeParse(response.meta);
+      if (!meta.success) {
+        throw new Error('Invalid memory response: meta.queryTime is missing or invalid');
+      }
       const observations = this.parseItems(
         response.observations,
         ObservationInfoSchema,
@@ -133,7 +144,7 @@ export class MemoryClient extends BaseClient {
           summary_count: summaries.length,
           communication_count: communications.length,
           // Server-side query time; dominates /Recall when expansion runs.
-          query_time_ms: (response.meta as { queryTime?: number } | undefined)?.queryTime,
+          query_time_ms: meta.data.queryTime,
         },
         'Memory retrieval succeeded'
       );
@@ -156,6 +167,8 @@ export class MemoryClient extends BaseClient {
    *
    * Per-item warnings are capped at {@link MemoryClient.MAX_INVALID_ITEM_LOGS}
    * and followed by a single summary warning with the total `invalid_count`.
+   *
+   * @throws Error if `value` isn't an array of at most 100 items, as the spec requires
    */
   private parseItems<T>(
     value: unknown,
@@ -163,21 +176,15 @@ export class MemoryClient extends BaseClient {
     itemType: string,
     profileId: string
   ): T[] {
-    if (value === undefined) {
-      return [];
-    }
-
     if (!Array.isArray(value)) {
-      this.logger.warn(
-        {
-          profile_id: profileId,
-          memory_store_id: this.storeId,
-          item_type: itemType,
-          received_type: typeof value,
-        },
-        'Expected an array of memory items but received a non-array value'
+      throw new Error(
+        `Invalid memory response: expected an array of ${itemType} items, got ${value === null ? 'null' : typeof value}`
       );
-      return [];
+    }
+    if (value.length > 100) {
+      throw new Error(
+        `Invalid memory response: ${value.length} ${itemType} items; the API returns at most 100`
+      );
     }
 
     const parsed: T[] = [];
@@ -226,16 +233,13 @@ export class MemoryClient extends BaseClient {
    * @param idType - Identifier type (e.g., 'phone', 'email')
    * @param value - Raw value captured for the identifier
    * @returns Promise containing profile lookup response with normalized value and matching profile IDs
+   * @throws Error if `idType` isn't 2-30 characters or `value` exceeds 255, or the request fails
    */
   public async lookupProfile(idType: string, value: string): Promise<ProfileLookupResponse> {
     const url = `/v1/Stores/${this.storeId}/Profiles/Lookup`;
 
-    const requestBody = {
-      idType,
-      value,
-    };
-
     try {
+      const requestBody = ProfileLookupRequestSchema.parse({ idType, value });
       const data = await this.makeRequest<ProfileLookupResponse>(url, 'POST', requestBody);
       return ProfileLookupResponseSchema.parse(data);
     } catch (error) {
@@ -261,14 +265,15 @@ export class MemoryClient extends BaseClient {
    *
    * @param traits - Trait-group → field → value mapping (e.g. `{"Contact": {"phone": "+13175551234"}}`)
    * @returns Canonical profile ID (`mem_profile_…`)
-   * @throws Error if the API request fails or the response is missing an `id` field
+   * @throws Error if `traits` exceeds the spec's limits, the API request fails, or the
+   *   response lacks a valid `id` and `message`
    */
   public async createProfile(traits: Record<string, Record<string, unknown>>): Promise<string> {
     const url = `/v1/Stores/${this.storeId}/Profiles`;
-    const requestBody = { traits };
 
     let data: unknown;
     try {
+      const requestBody = CreateProfileRequestSchema.parse({ traits });
       data = await this.makeRequest<unknown>(url, 'POST', requestBody);
     } catch (error) {
       throw new Error(
@@ -277,12 +282,13 @@ export class MemoryClient extends BaseClient {
       );
     }
 
-    const profileId =
-      data && typeof data === 'object' && 'id' in data ? (data as { id: unknown }).id : undefined;
-    if (typeof profileId !== 'string') {
-      throw new Error(`CreateProfile response missing 'id' field: ${JSON.stringify(data)}`);
+    const result = CreateProfileResponseSchema.safeParse(data);
+    if (!result.success) {
+      throw new Error(
+        `Invalid CreateProfile response: ${result.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}`
+      );
     }
-    return profileId;
+    return result.data.id;
   }
 
   /**
@@ -291,6 +297,7 @@ export class MemoryClient extends BaseClient {
    * @param profileId - The profile ID to fetch
    * @param traitGroups - Optional list of trait group names to include
    * @returns Promise containing profile response with ID, created timestamp, and traits
+   * @throws Error if `traitGroups` joins to more than 256 characters, or the request fails
    */
   public async getProfile(profileId: string, traitGroups?: string[]): Promise<ProfileResponse> {
     const url = `/v1/Stores/${this.storeId}/Profiles/${profileId}`;
@@ -298,6 +305,9 @@ export class MemoryClient extends BaseClient {
     const params: Record<string, string> = {};
     if (traitGroups && traitGroups.length > 0) {
       params.traitGroups = traitGroups.join(',');
+      if (params.traitGroups.length > 256) {
+        throw new Error('Failed to get profile: traitGroups must join to at most 256 characters');
+      }
     }
 
     try {
@@ -329,6 +339,9 @@ export class MemoryClient extends BaseClient {
    * @param conversationIds - Optional array of conversation IDs associated with this observation
    * @param occurredAt - Timestamp when the observation occurred (ISO 8601); defaults to now when omitted or blank
    * @returns Promise containing the API confirmation message
+   * @throws Error if the observation fails the spec's validation (content 1-4096 characters,
+   *   `source` 1-100 of letters, digits, space and `_./-`, an RFC 3339 `occurredAt`, at most
+   *   10 `conv_conversation_` IDs), or the request fails
    */
   public async createObservation(
     profileId: string,
@@ -349,9 +362,10 @@ export class MemoryClient extends BaseClient {
       observation.conversationIds = conversationIds;
     }
 
-    const requestBody: CreateObservationsRequest = { observations: [observation] };
-
     try {
+      const requestBody: CreateObservationsRequest = CreateObservationsRequestSchema.parse({
+        observations: [observation],
+      });
       const data = await this.makeRequest<CreateObservationResponse>(url, 'POST', requestBody);
       return CreateObservationResponseSchema.parse(data);
     } catch (error) {
@@ -368,6 +382,9 @@ export class MemoryClient extends BaseClient {
    * @param profileId - The profile ID to create summaries for
    * @param summaries - Array of summary items to create
    * @returns Promise containing a success message for the created conversation summaries
+   * @throws Error if `summaries` isn't 1-10 summaries that pass the spec's validation
+   *   (content 1-4096 characters, a `conv_conversation_` ID, an RFC 3339 `occurredAt`, a
+   *   `source` of up to 100 letters, digits, space and `_./-`), or the request fails
    */
   public async createConversationSummaries(
     profileId: string,
@@ -380,16 +397,15 @@ export class MemoryClient extends BaseClient {
   ): Promise<CreateConversationSummariesResponse> {
     const url = `/v1/Stores/${this.storeId}/Profiles/${profileId}/ConversationSummaries`;
 
-    const requestBody = {
-      summaries: summaries.map(s => ({
-        content: s.content,
-        conversationId: s.conversationId,
-        occurredAt: s.occurredAt,
-        source: s.source ?? 'conversation-intelligence',
-      })),
-    };
-
     try {
+      const requestBody = CreateSummariesRequestSchema.parse({
+        summaries: summaries.map(s => ({
+          content: s.content,
+          conversationId: s.conversationId,
+          occurredAt: s.occurredAt,
+          source: s.source ?? 'conversation-intelligence',
+        })),
+      });
       const data = await this.makeRequest<CreateConversationSummariesResponse>(
         url,
         'POST',

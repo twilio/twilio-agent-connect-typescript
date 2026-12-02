@@ -34,7 +34,7 @@ describe('Conversation Intelligence Types', () => {
     it('should validate a valid operator result event', () => {
       const validEvent = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'LY123',
@@ -80,7 +80,7 @@ describe('Conversation Intelligence Types', () => {
     it('should handle optional fields', () => {
       const minimalEvent = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         intelligenceConfiguration: {
           id: 'LY123',
         },
@@ -167,7 +167,6 @@ describe('Conversation Intelligence Types', () => {
 
 describe('OperatorResultProcessor', () => {
   const getTestConfig = () => ({
-
     accountSid: 'ACtest123',
     authToken: 'test_token_123',
     apiKey: 'test_api_key',
@@ -209,7 +208,7 @@ describe('OperatorResultProcessor', () => {
     it('should skip events from different CI configuration', async () => {
       const event = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'DIFFERENT_CONFIG',
@@ -227,7 +226,7 @@ describe('OperatorResultProcessor', () => {
     it('should skip unconfigured operators', async () => {
       const event = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
@@ -258,7 +257,7 @@ describe('OperatorResultProcessor', () => {
     it('should skip operator results with empty content', async () => {
       const event = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
@@ -288,7 +287,7 @@ describe('OperatorResultProcessor', () => {
     it('should skip operator results with no profile IDs', async () => {
       const event = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
@@ -322,7 +321,7 @@ describe('OperatorResultProcessor', () => {
 
       const event = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
@@ -358,7 +357,7 @@ describe('OperatorResultProcessor', () => {
 
       const event = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
@@ -394,7 +393,7 @@ describe('OperatorResultProcessor', () => {
 
       const event = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
@@ -428,7 +427,7 @@ describe('OperatorResultProcessor', () => {
 
       const event = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
@@ -461,7 +460,7 @@ describe('OperatorResultProcessor', () => {
     it('should handle missing memory store ID', async () => {
       const event = {
         accountId: 'AC123',
-        conversationId: 'conv_123',
+        conversationId: 'conv_conversation_00000000000000000000000123',
         // No memoryStoreId
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
@@ -492,7 +491,6 @@ describe('OperatorResultProcessor', () => {
 
 describe('Memory Client Write Methods', () => {
   const getTestConfig = () => ({
-
     accountSid: 'ACtest123',
     authToken: 'test_token_123',
     apiKey: 'test_api_key',
@@ -520,14 +518,16 @@ describe('Memory Client Write Methods', () => {
     it('should create observation successfully with a wrapped body', async () => {
       const mockResponse = { message: 'Observations created' };
       mockAdapter
-        .onPost('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/Observations')
+        .onPost(
+          '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/Observations'
+        )
         .reply(200, mockResponse);
 
       const result = await memoryClient.createObservation(
         'profile_123',
         'Test observation',
         'conversation-intelligence',
-        ['conv_123'],
+        ['conv_conversation_00000000000000000000000123'],
         '2024-01-15T10:00:00Z'
       );
 
@@ -543,7 +543,7 @@ describe('Memory Client Write Methods', () => {
             content: 'Test observation',
             source: 'conversation-intelligence',
             occurredAt: '2024-01-15T10:00:00Z',
-            conversationIds: ['conv_123'],
+            conversationIds: ['conv_conversation_00000000000000000000000123'],
           },
         ],
       });
@@ -551,14 +551,13 @@ describe('Memory Client Write Methods', () => {
 
     it('should handle API errors', async () => {
       mockAdapter
-        .onPost('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/Observations')
+        .onPost(
+          '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/Observations'
+        )
         .reply(500, { error: 'Internal Server Error' });
 
       await expect(
-        memoryClient.createObservation(
-          'profile_123',
-          'Test observation'
-        )
+        memoryClient.createObservation('profile_123', 'Test observation')
       ).rejects.toThrow('Failed to create observation');
     });
   });
@@ -572,17 +571,14 @@ describe('Memory Client Write Methods', () => {
         )
         .reply(200, mockResponse);
 
-      const result = await memoryClient.createConversationSummaries(
-        'profile_123',
-        [
-          {
-            content: 'Customer requested a refund',
-            conversationId: 'conv_123',
-            occurredAt: '2024-01-15T10:00:00Z',
-            source: 'conversation-intelligence',
-          },
-        ]
-      );
+      const result = await memoryClient.createConversationSummaries('profile_123', [
+        {
+          content: 'Customer requested a refund',
+          conversationId: 'conv_conversation_00000000000000000000000123',
+          occurredAt: '2024-01-15T10:00:00Z',
+          source: 'conversation-intelligence',
+        },
+      ]);
 
       expect(result).toEqual(mockResponse);
       expect(mockAdapter.history.post.length).toBe(1);
@@ -599,16 +595,13 @@ describe('Memory Client Write Methods', () => {
         .reply(500, { error: 'Internal Server Error' });
 
       await expect(
-        memoryClient.createConversationSummaries(
-          'profile_123',
-          [
-            {
-              content: 'Test summary',
-              conversationId: 'conv_123',
-              occurredAt: '2024-01-15T10:00:00Z',
-            },
-          ]
-        )
+        memoryClient.createConversationSummaries('profile_123', [
+          {
+            content: 'Test summary',
+            conversationId: 'conv_conversation_00000000000000000000000123',
+            occurredAt: '2024-01-15T10:00:00Z',
+          },
+        ])
       ).rejects.toThrow('Failed to create conversation summaries');
     });
   });

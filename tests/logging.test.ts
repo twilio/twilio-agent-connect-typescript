@@ -55,7 +55,7 @@ describe('logging hygiene', () => {
     const client = new MemoryClient(config, 'mem_service_test');
     new MockAdapter((client as any).axiosInstance)
       .onPost(/Recall/)
-      .reply(200, { observations: [], summaries: [], communications: [] });
+      .reply(200, { observations: [], summaries: [], communications: [], meta: { queryTime: 1 } });
     const debugSpy = vi.spyOn((client as any).logger, 'debug');
 
     await client.retrieveMemories('mem_profile_test', { query: 'my account password is hunter2' });

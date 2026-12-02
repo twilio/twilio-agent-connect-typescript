@@ -761,7 +761,10 @@ export class TAC {
           : this.memoryClient
               .getProfile(profileId, this.config.memoryConfig.traitGroups)
               .then(profile => {
-                session.profile = { profileId: profile.id, traits: profile.traits };
+                session.profile = {
+                  profileId: profile.id ?? profileId,
+                  traits: profile.traits ?? {},
+                };
               })
               .catch((error: unknown) => {
                 this.logger.warn(

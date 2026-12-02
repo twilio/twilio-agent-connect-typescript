@@ -14,7 +14,6 @@ import MockAdapter from 'axios-mock-adapter';
 
 describe('Memory Functionality', () => {
   const getTestConfigWithoutMemory = () => ({
-
     accountSid: 'ACtest123',
     authToken: 'test_token_123',
     apiKey: 'test_api_key',
@@ -36,7 +35,6 @@ describe('Memory Functionality', () => {
 
   describe('retrieveMemory() with Memory Service', () => {
     it('should retrieve memory with profile_id provided', async () => {
-      
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const mockMemoryResponse: MemoryRetrievalResponse = {
@@ -66,17 +64,14 @@ describe('Memory Functionality', () => {
       expect(result).toBeInstanceOf(TACMemoryResponse);
       expect(result.hasMemoryFeatures).toBe(true);
       expect(result.rawData).toEqual(mockMemoryResponse);
-      expect(memoryClient!.retrieveMemories).toHaveBeenCalledWith(
-        'mem_profile_existing',
-        {
-          conversationId: 'conv_test_123',
-          query: 'test query',
-          observationsLimit: 20,
-          summariesLimit: 5,
-          communicationsLimit: 0,
-          relevanceThreshold: 0.0,
-        }
-      );
+      expect(memoryClient!.retrieveMemories).toHaveBeenCalledWith('mem_profile_existing', {
+        conversationId: 'conv_test_123',
+        query: 'test query',
+        observationsLimit: 20,
+        summariesLimit: 5,
+        communicationsLimit: 0,
+        relevanceThreshold: 0.0,
+      });
     });
 
     it('should omit conversationId from /Recall when the caller does not pass one', async () => {
@@ -114,7 +109,6 @@ describe('Memory Functionality', () => {
     });
 
     it('should auto-lookup profile when missing', async () => {
-
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const mockLookupResponse = {
@@ -148,10 +142,7 @@ describe('Memory Functionality', () => {
       const result = await tac.retrieveMemory(session, 'test query', session.conversationId);
 
       // Verify profile was looked up
-      expect(memoryClient!.lookupProfile).toHaveBeenCalledWith(
-        'phone',
-        '+1 (317) 555-6789'
-      );
+      expect(memoryClient!.lookupProfile).toHaveBeenCalledWith('phone', '+1 (317) 555-6789');
 
       // Verify profile_id was assigned
       expect(session.profileId).toBe('mem_profile_00000000000000000000000001');
@@ -181,7 +172,6 @@ describe('Memory Functionality', () => {
     });
 
     it('should use first profile when multiple found', async () => {
-      
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const mockLookupResponse = {
@@ -230,7 +220,6 @@ describe('Memory Functionality', () => {
     });
 
     it('should fallback to Conversations API when profile_id and author_info both missing', async () => {
-
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const mockCommunications: Communication[] = [
@@ -245,9 +234,7 @@ describe('Memory Functionality', () => {
       ];
 
       const conversationClient = tac.getConversationClient();
-      vi.spyOn(conversationClient, 'listCommunications').mockResolvedValue(
-        mockCommunications
-      );
+      vi.spyOn(conversationClient, 'listCommunications').mockResolvedValue(mockCommunications);
 
       const session: ConversationSession = {
         conversationId: 'conv_test_123',
@@ -264,7 +251,6 @@ describe('Memory Functionality', () => {
     });
 
     it('should fallback to Conversations API when author_info exists but address is empty', async () => {
-
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const mockCommunications: Communication[] = [
@@ -279,9 +265,7 @@ describe('Memory Functionality', () => {
       ];
 
       const conversationClient = tac.getConversationClient();
-      vi.spyOn(conversationClient, 'listCommunications').mockResolvedValue(
-        mockCommunications
-      );
+      vi.spyOn(conversationClient, 'listCommunications').mockResolvedValue(mockCommunications);
 
       const session: ConversationSession = {
         conversationId: 'conv_test_123',
@@ -301,7 +285,6 @@ describe('Memory Functionality', () => {
     });
 
     it('should fallback to Conversations API when profile lookup returns no profiles', async () => {
-
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const mockLookupResponse = {
@@ -324,9 +307,7 @@ describe('Memory Functionality', () => {
       vi.spyOn(memoryClient, 'lookupProfile').mockResolvedValue(mockLookupResponse);
 
       const conversationClient = tac.getConversationClient();
-      vi.spyOn(conversationClient, 'listCommunications').mockResolvedValue(
-        mockCommunications
-      );
+      vi.spyOn(conversationClient, 'listCommunications').mockResolvedValue(mockCommunications);
 
       const session: ConversationSession = {
         conversationId: 'conv_test_123',
@@ -385,8 +366,56 @@ describe('Memory Functionality', () => {
       }
     });
 
-    it('should fallback to Conversations API on profile lookup errors', async () => {
+    it('should keep Recall results whose participants have type UNKNOWN', async () => {
+      const ttid = (n: number) => String(n).padStart(26, '0');
+      const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
+      const memoryClient = tac.getMemoryClient()!;
+      vi.spyOn(memoryClient, 'getProfile').mockResolvedValue(stubProfile);
+      const mockAdapter = new MockAdapter((memoryClient as any).axiosInstance);
+      const participant = (n: number, address: string) => ({
+        id: `conv_participant_${ttid(n)}`,
+        name: 'Participant',
+        type: 'UNKNOWN',
+        address,
+        channel: 'CHAT',
+      });
+      mockAdapter.onPost(/\/Recall$/).reply(200, {
+        observations: [],
+        summaries: [],
+        communications: [
+          {
+            id: `conv_communication_${ttid(1)}`,
+            author: participant(1, 'customer-1'),
+            content: { text: 'hi' },
+            recipients: [participant(2, 'agent-1')],
+          },
+        ],
+        meta: { queryTime: 5 },
+      });
+      const listCommunications = vi
+        .spyOn(tac.getConversationClient(), 'listCommunications')
+        .mockResolvedValue([]);
 
+      const session: ConversationSession = {
+        conversationId: `conv_conversation_${ttid(1)}`,
+        profileId: `mem_profile_${ttid(1)}`,
+        channel: 'chat',
+        startedAt: new Date(),
+      };
+
+      try {
+        const result = await tac.retrieveMemory(session, 'test query');
+
+        expect(listCommunications).not.toHaveBeenCalled();
+        expect(result.communications).toHaveLength(1);
+        expect(result.communications[0].author.type).toBe('UNKNOWN');
+        expect(result.communications[0].recipients[0].type).toBe('UNKNOWN');
+      } finally {
+        mockAdapter.restore();
+      }
+    });
+
+    it('should fallback to Conversations API on profile lookup errors', async () => {
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const mockCommunications: Communication[] = [
@@ -406,9 +435,7 @@ describe('Memory Functionality', () => {
       );
 
       const conversationClient = tac.getConversationClient();
-      vi.spyOn(conversationClient, 'listCommunications').mockResolvedValue(
-        mockCommunications
-      );
+      vi.spyOn(conversationClient, 'listCommunications').mockResolvedValue(mockCommunications);
 
       const session: ConversationSession = {
         conversationId: 'conv_test_123',
@@ -425,10 +452,8 @@ describe('Memory Functionality', () => {
     });
   });
 
-
   describe('fetchProfile()', () => {
     it('should fetch profile successfully', async () => {
-      
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const mockProfileResponse: ProfileResponse = {
@@ -446,10 +471,7 @@ describe('Memory Functionality', () => {
       const result = await tac.fetchProfile('profile_123');
 
       expect(result).toEqual(mockProfileResponse);
-      expect(memoryClient!.getProfile).toHaveBeenCalledWith(
-        'profile_123',
-        undefined
-      );
+      expect(memoryClient!.getProfile).toHaveBeenCalledWith('profile_123', undefined);
     });
 
     it('should return undefined when memory not configured', async () => {
@@ -463,7 +485,6 @@ describe('Memory Functionality', () => {
     });
 
     it('should return undefined when profileId is empty', async () => {
-      
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const result = await tac.fetchProfile('');
@@ -472,7 +493,6 @@ describe('Memory Functionality', () => {
     });
 
     it('should handle API errors gracefully', async () => {
-      
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
 
       const memoryClient = tac.getMemoryClient();

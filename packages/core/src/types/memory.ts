@@ -12,6 +12,46 @@ import { z } from 'zod';
 export const MemoryModeSchema = z.enum(['always', 'never', 'once']);
 export type MemoryMode = z.infer<typeof MemoryModeSchema>;
 
+// Field formats below follow the Conversation Memory API spec (twilio_memory_v1).
+
+const TTID_SUFFIX = '[0-7][0-9a-z]{25}';
+
+/** Conversation Memory profile ID (`mem_profile_` followed by 26 characters). */
+export const ProfileIdSchema = z.string().regex(new RegExp(`^mem_profile_${TTID_SUFFIX}$`));
+/** Conversation Memory observation ID. */
+export const ObservationIdSchema = z.string().regex(new RegExp(`^mem_observation_${TTID_SUFFIX}$`));
+/** Conversation Memory summary ID. */
+export const SummaryIdSchema = z.string().regex(new RegExp(`^mem_summary_${TTID_SUFFIX}$`));
+/** Conversation Orchestrator conversation ID. */
+export const ConversationIdSchema = z
+  .string()
+  .regex(new RegExp(`^conv_conversation_${TTID_SUFFIX}$`));
+/** Conversation Orchestrator communication ID. */
+export const CommunicationIdSchema = z
+  .string()
+  .regex(new RegExp(`^conv_communication_${TTID_SUFFIX}$`));
+/** Conversation Orchestrator participant ID. */
+export const ParticipantIdSchema = z
+  .string()
+  .regex(new RegExp(`^conv_participant_${TTID_SUFFIX}$`));
+
+const SOURCE_PATTERN = /^[a-zA-Z0-9 _./-]+$/;
+
+/** RFC 3339 date-time string with a `Z` or `±HH:MM` offset. */
+export const DateTimeSchema = z.iso.datetime({ offset: true });
+
+/** Trait group name → trait name → value. At most 50 groups of 99 traits each. */
+export const TraitGroupsSchema = z
+  .record(
+    z.string(),
+    z.record(z.string(), z.unknown()).refine(group => Object.keys(group).length <= 99, {
+      message: 'A trait group has at most 99 traits',
+    })
+  )
+  .refine(groups => Object.keys(groups).length <= 50, {
+    message: 'At most 50 trait groups',
+  });
+
 /**
  * Message direction in a conversation
  */
@@ -65,12 +105,12 @@ export type MemoryDeliveryStatus = z.infer<typeof MemoryDeliveryStatusSchema>;
  * - Includes `type` and `profileId` fields
  */
 export const MemoryParticipantSchema = z.object({
-  id: z.string(),
+  id: ParticipantIdSchema,
   name: z.string().max(256),
   address: z.string().max(254),
   channel: MemoryChannelTypeSchema,
   type: MemoryParticipantTypeSchema.optional(),
-  profileId: z.string().nullable().optional(),
+  profileId: ProfileIdSchema.optional(),
   deliveryStatus: MemoryDeliveryStatusSchema.optional(),
 });
 
@@ -96,13 +136,13 @@ export type MemoryCommunicationContent = z.infer<typeof MemoryCommunicationConte
  * - Participants use `id`, `name`, `type`, `profileId`
  */
 export const MemoryCommunicationSchema = z.object({
-  id: z.string(),
+  id: CommunicationIdSchema,
   author: MemoryParticipantSchema,
   content: MemoryCommunicationContentSchema,
   recipients: z.array(MemoryParticipantSchema).max(100),
-  channelId: z.string().max(256).nullable().optional(),
-  createdAt: z.string(),
-  updatedAt: z.string().optional(),
+  channelId: z.string().max(256).optional(),
+  createdAt: DateTimeSchema.optional(),
+  updatedAt: DateTimeSchema.optional(),
 });
 
 export type MemoryCommunication = z.infer<typeof MemoryCommunicationSchema>;
@@ -135,29 +175,35 @@ export const SessionInfoSchema = z.object({
 export type SessionInfo = z.infer<typeof SessionInfoSchema>;
 
 /**
- * Individual observation extracted from conversations
+ * Individual observation extracted from conversations.
  */
 export const ObservationInfoSchema = z.object({
-  id: z.string(),
-  content: z.string(),
-  createdAt: z.iso.datetime(),
-  occurredAt: z.iso.datetime().optional(),
-  updatedAt: z.iso.datetime().optional(),
-  conversationIds: z.array(z.string()).nullable().optional(),
-  source: z.string().optional(),
+  content: z.string().min(1).max(4096),
+  occurredAt: DateTimeSchema,
+  source: z.string().min(1).max(100).regex(SOURCE_PATTERN),
+  conversationIds: z.array(ConversationIdSchema).max(10).optional(),
+  id: ObservationIdSchema,
+  createdAt: DateTimeSchema,
+  updatedAt: DateTimeSchema,
+  /** Relevance score (0-1), present when results are ranked by relevance. */
+  score: z.number().min(0).max(1).optional(),
 });
 
 export type ObservationInfo = z.infer<typeof ObservationInfoSchema>;
 
 /**
- * Conversation summary information
+ * Conversation summary information.
  */
 export const SummaryInfoSchema = z.object({
-  id: z.string(),
-  content: z.string(),
-  createdAt: z.iso.datetime(),
-  updatedAt: z.iso.datetime().optional(),
-  conversationIds: z.array(z.string()).optional(),
+  source: z.string().max(100).regex(SOURCE_PATTERN).optional(),
+  content: z.string().min(1).max(4096),
+  occurredAt: DateTimeSchema,
+  conversationId: ConversationIdSchema,
+  id: SummaryIdSchema,
+  createdAt: DateTimeSchema,
+  updatedAt: DateTimeSchema,
+  /** Relevance score (0-1), present when results are ranked by relevance. */
+  score: z.number().min(0).max(1).optional(),
 });
 
 export type SummaryInfo = z.infer<typeof SummaryInfoSchema>;
@@ -170,10 +216,10 @@ export type SummaryInfo = z.infer<typeof SummaryInfoSchema>;
  * in the SDK config for a better out-of-box experience, vs 0 on the API).
  */
 export const MemoryRetrievalRequestSchema = z.object({
-  conversationId: z.string().optional(),
-  query: z.string().optional(),
-  beginDate: z.iso.datetime().optional(),
-  endDate: z.iso.datetime().optional(),
+  conversationId: ConversationIdSchema.optional(),
+  query: z.string().max(1024).optional(),
+  beginDate: DateTimeSchema.optional(),
+  endDate: DateTimeSchema.optional(),
   observationsLimit: z.number().int().min(0).max(100).optional(),
   summariesLimit: z.number().int().min(0).max(100).optional(),
   communicationsLimit: z.number().int().min(0).max(100).optional(),
@@ -183,32 +229,47 @@ export const MemoryRetrievalRequestSchema = z.object({
 export type MemoryRetrievalRequest = z.infer<typeof MemoryRetrievalRequestSchema>;
 
 /**
+ * Metadata about a Recall operation.
+ */
+export const MemoryRetrievalMetaSchema = z.object({
+  queryTime: z.number().int().min(0).max(600000),
+});
+
+/**
  * Memory retrieval response from the Memory API /Recall endpoint.
  *
  * Contains observations, summaries, and communications from Memory API.
  */
 export const MemoryRetrievalResponseSchema = z.object({
-  observations: z.array(ObservationInfoSchema),
-  summaries: z.array(SummaryInfoSchema),
-  communications: z.array(MemoryCommunicationSchema).optional().default([]),
-  meta: z
-    .object({
-      queryTime: z.number().optional(),
-    })
-    .optional(),
+  observations: z.array(ObservationInfoSchema).max(100),
+  summaries: z.array(SummaryInfoSchema).max(100),
+  communications: z.array(MemoryCommunicationSchema).max(100),
+  meta: MemoryRetrievalMetaSchema.optional(),
 });
 
 export type MemoryRetrievalResponse = z.infer<typeof MemoryRetrievalResponseSchema>;
 
 /**
+ * Profile lookup request
+ */
+export const ProfileLookupRequestSchema = z.object({
+  idType: z.string().min(2).max(30),
+  value: z.string().max(255),
+});
+
+export type ProfileLookupRequest = z.infer<typeof ProfileLookupRequestSchema>;
+
+/**
  * Profile lookup response
  */
 export const ProfileLookupResponseSchema = z.object({
-  normalizedValue: z.string().max(255),
+  normalizedValue: z.string().max(255).optional(),
+  // The spec doesn't mark `profiles` nullable, but the Lookup endpoint returns
+  // `profiles: null` when nothing matches; treat it like an omitted field.
   profiles: z
-    .array(z.string())
+    .array(ProfileIdSchema)
     .max(100)
-    .nullable()
+    .nullish()
     .transform(v => v ?? []),
 });
 
@@ -218,9 +279,9 @@ export type ProfileLookupResponse = z.infer<typeof ProfileLookupResponseSchema>;
  * Profile response with traits
  */
 export const ProfileResponseSchema = z.object({
-  id: z.string(),
-  createdAt: z.string(),
-  traits: z.record(z.string(), z.unknown()),
+  id: ProfileIdSchema.optional(),
+  createdAt: DateTimeSchema.optional(),
+  traits: TraitGroupsSchema.optional(),
 });
 
 export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
@@ -237,13 +298,13 @@ export const EMPTY_MEMORY_RESPONSE: MemoryRetrievalResponse = {
 /**
  * A single observation in a create request.
  *
- * `occurredAt` is required by the Memory API and formatted as ISO 8601.
+ * `occurredAt` is required by the Memory API and formatted as RFC 3339.
  */
 export const ObservationCreateRequestSchema = z.object({
-  content: z.string(),
-  source: z.string(),
-  occurredAt: z.string(),
-  conversationIds: z.array(z.string()).optional(),
+  content: z.string().min(1).max(4096),
+  occurredAt: DateTimeSchema,
+  source: z.string().min(1).max(100).regex(SOURCE_PATTERN),
+  conversationIds: z.array(ConversationIdSchema).max(10).optional(),
 });
 
 export type ObservationCreateRequest = z.infer<typeof ObservationCreateRequestSchema>;
@@ -254,7 +315,7 @@ export type ObservationCreateRequest = z.infer<typeof ObservationCreateRequestSc
  * The endpoint is a batch create that wraps observations in an array.
  */
 export const CreateObservationsRequestSchema = z.object({
-  observations: z.array(ObservationCreateRequestSchema),
+  observations: z.array(ObservationCreateRequestSchema).min(1).max(10),
 });
 
 export type CreateObservationsRequest = z.infer<typeof CreateObservationsRequestSchema>;
@@ -266,7 +327,7 @@ export type CreateObservationsRequest = z.infer<typeof CreateObservationsRequest
  * confirmation message rather than the persisted observation.
  */
 export const CreateObservationResponseSchema = z.object({
-  message: z.string(),
+  message: z.string().min(1).max(255),
 });
 
 export type CreateObservationResponse = z.infer<typeof CreateObservationResponseSchema>;
@@ -275,9 +336,47 @@ export type CreateObservationResponse = z.infer<typeof CreateObservationResponse
  * Response from creating conversation summaries
  */
 export const CreateConversationSummariesResponseSchema = z.object({
-  message: z.string(),
+  message: z.string().min(1).max(255),
 });
 
 export type CreateConversationSummariesResponse = z.infer<
   typeof CreateConversationSummariesResponseSchema
 >;
+
+/**
+ * A single summary in a create-conversation-summaries request.
+ */
+export const SummaryCreateRequestSchema = z.object({
+  source: z.string().max(100).regex(SOURCE_PATTERN).optional(),
+  content: z.string().min(1).max(4096),
+  occurredAt: DateTimeSchema,
+  conversationId: ConversationIdSchema,
+});
+
+export type SummaryCreateRequest = z.infer<typeof SummaryCreateRequestSchema>;
+
+/**
+ * Request body for the Memory API ConversationSummaries endpoint (1-10 summaries).
+ */
+export const CreateSummariesRequestSchema = z.object({
+  summaries: z.array(SummaryCreateRequestSchema).min(1).max(10),
+});
+
+export type CreateSummariesRequest = z.infer<typeof CreateSummariesRequestSchema>;
+
+/**
+ * Request body for creating a profile.
+ */
+export const CreateProfileRequestSchema = z.object({
+  traits: TraitGroupsSchema.optional(),
+});
+
+/**
+ * Response from creating a profile (202 Accepted).
+ */
+export const CreateProfileResponseSchema = z.object({
+  id: ProfileIdSchema,
+  message: z.string().max(255),
+});
+
+export type CreateProfileResponse = z.infer<typeof CreateProfileResponseSchema>;
