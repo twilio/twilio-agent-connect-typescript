@@ -31,7 +31,13 @@ export type TACDeliveryStatus = z.infer<typeof TACDeliveryStatusSchema>;
 /**
  * Participant type
  */
-export const TACParticipantTypeSchema = z.enum(['HUMAN_AGENT', 'CUSTOMER', 'AI_AGENT', 'AGENT']);
+export const TACParticipantTypeSchema = z.enum([
+  'HUMAN_AGENT',
+  'CUSTOMER',
+  'AI_AGENT',
+  'AGENT',
+  'UNKNOWN',
+]);
 export type TACParticipantType = z.infer<typeof TACParticipantTypeSchema>;
 
 /**
@@ -51,7 +57,7 @@ export const TACCommunicationAuthorSchema = z.object({
   // Memory-only fields
   id: z.string().optional(),
   name: z.string().optional(),
-  type: TACParticipantTypeSchema.optional(),
+  type: TACParticipantTypeSchema.nullish(),
   profileId: z.string().nullable().optional(),
 });
 
@@ -84,8 +90,8 @@ export const TACCommunicationSchema = z.object({
   content: TACCommunicationContentSchema,
   recipients: z.array(TACCommunicationAuthorSchema).default([]),
   channelId: z.string().nullable().optional(),
-  createdAt: z.string().optional(),
-  updatedAt: z.string().optional(),
+  createdAt: z.string().nullish(),
+  updatedAt: z.string().nullish(),
 
   // Conversation Orchestrator-only fields
   conversationId: z.string().optional(),
