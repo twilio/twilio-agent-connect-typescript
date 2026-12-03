@@ -16,7 +16,14 @@ export type {
 } from './lib/tac';
 
 // Configuration management
-export { TACConfig } from './lib/config';
+export { TACConfig, callEventPathFor } from './lib/config';
+export { createTACInstanceCache } from './lib/tac-instance-cache';
+export type {
+  TACInstanceCache,
+  TACInstanceCacheOptions,
+  TACInstanceCacheWarmResult,
+  TACConfigurationResult,
+} from './lib/tac-instance-cache';
 
 // Logger
 export { createLogger } from './lib/logger';
