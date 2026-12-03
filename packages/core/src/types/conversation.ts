@@ -437,12 +437,37 @@ export const ConversationConfigurationSchema = z.object({
   channelSettings: z.record(z.string(), ChannelSettingsSchema).nullable().optional(),
   statusCallbacks: z.array(StatusCallbackSchema).max(20).nullable().optional(),
   intelligenceConfigurationIds: z.array(z.string()).max(5).nullable().optional(),
+  /** Set when the configuration captures a Conversations v1 service (the v1 bridge). */
+  conversationsV1Bridge: z.object({ serviceId: z.string() }).nullable().optional(),
   createdAt: z.string().nullable().optional(),
   updatedAt: z.string().nullable().optional(),
   version: z.number().int().nullable().optional(),
 });
 
 export type ConversationConfiguration = z.infer<typeof ConversationConfigurationSchema>;
+
+/**
+ * A participant of a Conversations v1 conversation, reduced to the fields TAC
+ * reads. `proxy_address` on an SMS binding is the Twilio number the
+ * participant texted.
+ */
+export const V1ConversationParticipantSchema = z.object({
+  sid: z.string(),
+  messaging_binding: z
+    .object({
+      address: z.string().nullable().optional(),
+      proxy_address: z.string().nullable().optional(),
+    })
+    .passthrough()
+    .nullable()
+    .optional(),
+});
+
+export type V1ConversationParticipant = z.infer<typeof V1ConversationParticipantSchema>;
+
+export const ListV1ConversationParticipantsResponseSchema = z.object({
+  participants: z.array(V1ConversationParticipantSchema),
+});
 
 // =========================================================================
 // Outbound Conversation Types
