@@ -31,7 +31,7 @@ import type { InitiateVoiceConversationResult } from '../../../types/conversatio
 import { maskAddress, redactTwimlParameters } from '../../../util/log-redaction';
 import { errorLogFields } from '../../../util/error-log-fields';
 import type { VoiceChannel } from '../channel';
-import { VoiceProvider } from '../provider';
+import { VoiceProvider, isUnconfiguredDialedNumber } from '../provider';
 import { trackEvent } from '../../../lib/analytics';
 import { filterUnsetValues } from '../twiml';
 import type { ConversationRelayProviderConfig } from './config';
@@ -150,6 +150,37 @@ export class ConversationRelayProvider extends VoiceProvider {
   }
 
   /**
+   * TAC's own number for this call: the dialed number on inbound, the caller
+   * ID on outbound (the complement of {@link callerAddress}).
+   */
+  private static agentAddress(setup: SetupMessage): string {
+    return ConversationRelayProvider.isOutbound(setup) ? setup.from : setup.to;
+  }
+
+  /**
+   * The configured number the agent participant owns on this call.
+   *
+   * A phone number outside `phoneNumbers` gets none: guessing the default
+   * would misroute handoff. (`handleIncomingCall` rejects such calls; this is
+   * reached only when the host served its own TwiML.) A missing dialed number
+   * or a SIP/client URI is looked up on the default, since `phoneNumbers` says
+   * nothing about those. A conversation pre-created for a SIP/client call
+   * stores the URI as the agent's address, so the default finds no agent there.
+   */
+  private resolveAgentNumber(setup: SetupMessage): string | undefined {
+    const { phoneNumber, phoneNumbers } = this.tacConfig;
+    const dialed = ConversationRelayProvider.agentAddress(setup);
+    if (isUnconfiguredDialedNumber(dialed, phoneNumbers)) {
+      this.logger.warn(
+        { dialed: maskAddress(dialed) },
+        'Call to a number not in the configured phoneNumbers; agent left unresolved'
+      );
+      return undefined;
+    }
+    return dialed && phoneNumbers.includes(dialed) ? dialed : phoneNumber;
+  }
+
+  /**
    * Poll Conversation Orchestrator for the conversation ConversationRelay
    * created for `callSid`, then register the local session and WebSocket.
    * Runs in the background from `setup`, so those can exist before the
@@ -228,6 +259,12 @@ export class ConversationRelayProvider extends VoiceProvider {
     const profileId: ProfileId | undefined = customerParticipant?.profileId
       ? (customerParticipant.profileId as ProfileId)
       : undefined;
+    // A HUMAN_AGENT added by a redirected or escalated call is not TAC and is
+    // not adopted here.
+    const agentNumber = this.resolveAgentNumber(setup);
+    const agentParticipant = agentNumber
+      ? this.channel.findVoiceAgentInternal(participants, agentNumber)
+      : undefined;
 
     this.webSocketConnections.set(conversationId, ws);
     this.callSidToConversationId.set(callSid, conversationId);
@@ -239,6 +276,13 @@ export class ConversationRelayProvider extends VoiceProvider {
     if (customerAddress) {
       session.authorInfo = {
         address: customerAddress,
+      };
+    }
+
+    if (agentParticipant && agentNumber) {
+      session.aiAgentInfo = {
+        address: agentNumber,
+        participantId: agentParticipant.id,
       };
     }
 
