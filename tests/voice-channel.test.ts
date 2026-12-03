@@ -2893,7 +2893,10 @@ describe('VoiceChannel', () => {
       addresses: [{ channel: 'VOICE', address }],
     });
 
-    const connectCall = async (setup: { from: string; to: string; direction?: string }) => {
+    const connectCall = async (
+      setup: { from: string; to: string; direction?: string },
+      participants: unknown[] = [agentOn(DEFAULT), agentOn(OTHER), agentOn(UNCONFIGURED)]
+    ) => {
       const tac = await createTestTAC({
         accountSid: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
         authToken: 'test_token',
@@ -2907,11 +2910,9 @@ describe('VoiceChannel', () => {
       vi.spyOn(tac.getConversationClient(), 'listConversations').mockResolvedValue([
         { id: 'CHagent_test', status: 'ACTIVE' },
       ] as any);
-      vi.spyOn(tac.getConversationClient(), 'listParticipants').mockResolvedValue([
-        agentOn(DEFAULT),
-        agentOn(OTHER),
-        agentOn(UNCONFIGURED),
-      ] as any);
+      vi.spyOn(tac.getConversationClient(), 'listParticipants').mockResolvedValue(
+        participants as any
+      );
       tac.registerChannel(voiceChannel);
 
       const handlers: Record<string, ((...args: any[]) => void)[]> = {};
@@ -2946,6 +2947,20 @@ describe('VoiceChannel', () => {
     it('resolves the agent on the dialed configured number', async () => {
       const session = await connectCall({ from: '+15559876543', to: OTHER });
       expect(session?.aiAgentInfo).toEqual({ address: OTHER, participantId: `PA_${OTHER}` });
+    });
+
+    it('uses the dialed number when the agent owns several VOICE addresses', async () => {
+      const session = await connectCall({ from: '+15559876543', to: OTHER }, [
+        {
+          id: 'PA_multi',
+          type: 'AI_AGENT',
+          addresses: [
+            { channel: 'VOICE', address: DEFAULT },
+            { channel: 'VOICE', address: OTHER },
+          ],
+        },
+      ]);
+      expect(session?.aiAgentInfo).toEqual({ address: OTHER, participantId: 'PA_multi' });
     });
 
     it('resolves the agent on the caller ID for an outbound call', async () => {

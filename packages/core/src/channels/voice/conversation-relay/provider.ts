@@ -279,11 +279,8 @@ export class ConversationRelayProvider extends VoiceProvider {
     }
 
     if (agentParticipant && agentNumber) {
-      // The participant owns agentNumber by definition, so it stands in for a
-      // missing VOICE address.
       session.aiAgentInfo = {
-        address:
-          agentParticipant.addresses.find(a => a.channel === 'VOICE')?.address ?? agentNumber,
+        address: agentNumber,
         participantId: agentParticipant.id,
       };
     }
