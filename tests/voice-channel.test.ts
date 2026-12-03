@@ -2979,7 +2979,7 @@ describe('VoiceChannel', () => {
     });
 
     it.each(['sip:agent@example.com', 'client:agent', 'SIP:agent@example.com'])(
-      'uses the default number for %s',
+      'looks up the agent on the default number for %s',
       async to => {
         const session = await connectCall({ from: '+15559876543', to });
         expect(session?.aiAgentInfo?.address).toBe(DEFAULT);

@@ -163,8 +163,9 @@ export class ConversationRelayProvider extends VoiceProvider {
    * A phone number outside `phoneNumbers` gets none: guessing the default
    * would misroute handoff. (`handleIncomingCall` rejects such calls; this is
    * reached only when the host served its own TwiML.) A missing dialed number
-   * or a SIP/client URI uses the default, since `phoneNumbers` says nothing
-   * about those.
+   * or a SIP/client URI is looked up on the default, since `phoneNumbers` says
+   * nothing about those. A conversation pre-created for a SIP/client call
+   * stores the URI as the agent's address, so the default finds no agent there.
    */
   private resolveAgentNumber(setup: SetupMessage): string | undefined {
     const { phoneNumber, phoneNumbers } = this.tacConfig;
