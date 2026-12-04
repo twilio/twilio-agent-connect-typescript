@@ -117,6 +117,11 @@ export class TAC {
   // Conversations recently reported ended — see reportConversationEnded.
   private readonly reportedEnded = new ExpiringMap<true>({ ttlMs: ENDED_REPORT_TTL_MS });
 
+  // Open activities (requests, live WebSockets) — see trackActivity.
+  private openActivities = 0;
+  private idleSinceMs = Date.now();
+  private idleWaiters: Array<() => void> = [];
+
   private constructor(token: symbol, options: TACOptions = {}) {
     if (token !== TAC.FACTORY_TOKEN) {
       throw new Error('TAC constructor is private. Use TAC.create() instead of new TAC().');
@@ -832,16 +837,65 @@ export class TAC {
   }
 
   /**
-   * Shutdown TAC and cleanup resources
+   * Mark work in progress on this TAC: a request being handled or a live
+   * WebSocket. Call the returned function when it ends (extra calls are
+   * ignored). `TACServer` does this for every request and connection it
+   * serves, so a cache can tell from {@link isIdle} whether evicting this TAC
+   * would cut something off. Call it yourself only for work you run outside
+   * `TACServer`.
    */
-  public shutdown(): void {
+  public trackActivity(): () => void {
+    this.openActivities++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.openActivities--;
+      if (this.openActivities === 0) {
+        this.idleSinceMs = Date.now();
+        const waiters = this.idleWaiters;
+        this.idleWaiters = [];
+        for (const resolve of waiters) resolve();
+      }
+    };
+  }
+
+  /** Whether no activity is open on this TAC (see {@link trackActivity}). */
+  public isIdle(): boolean {
+    return this.openActivities === 0;
+  }
+
+  /**
+   * Epoch milliseconds this TAC was last active: now while it is busy,
+   * otherwise when its last activity ended (or when it was created).
+   */
+  public get lastActiveAt(): number {
+    return this.isIdle() ? this.idleSinceMs : Date.now();
+  }
+
+  /** Resolves once no activity is open on this TAC. */
+  public whenIdle(): Promise<void> {
+    if (this.isIdle()) return Promise.resolve();
+    return new Promise(resolve => this.idleWaiters.push(resolve));
+  }
+
+  /**
+   * Shutdown TAC and cleanup resources.
+   *
+   * @param options.flushAnalytics - Flush and close the process-wide analytics
+   *   client (default true). A process running many TACs passes false when it
+   *   shuts down one of them, and flushes once at process exit.
+   */
+  public shutdown(options: { flushAnalytics?: boolean } = {}): void {
     for (const channel of this.channels.values()) {
       this.logger.debug({ channel: channel.channelType }, 'Shutting down channel');
       channel.shutdown();
     }
 
     this.channels.clear();
-    shutdownAnalytics().catch(() => {});
+    if (options.flushAnalytics ?? true) {
+      shutdownAnalytics().catch(() => {});
+    }
     this.logger.info('TAC shutdown complete');
   }
 }

@@ -49,6 +49,25 @@ const voicePathSchema = (defaultPath: string): z.ZodPreprocess<z.ZodDefault<z.Zo
     return trimmed.length === 0 ? undefined : trimmed;
   }, z.string().startsWith('/', 'Path must start with "/"').default(defaultPath));
 
+/** Default voice route paths, shared by `TACConfig` and a multi-tenant `TACServer`. */
+export const DEFAULT_VOICE_PATHS = {
+  voiceWebsocketPath: '/ws',
+  voiceActionPath: '/conversation-relay-callback',
+  voiceCallEventPath: '/twilio/call-events',
+} as const;
+
+/**
+ * The voice route paths alone, for a multi-tenant `TACServer`, which registers
+ * routes before any tenant's `TACConfig` exists.
+ *
+ * @internal
+ */
+export const VoiceRoutePathsSchema = z.object({
+  voiceWebsocketPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceWebsocketPath),
+  voiceActionPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceActionPath),
+  voiceCallEventPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceCallEventPath),
+});
+
 /**
  * Schema for a public host (`voicePublicDomain`, `instancePublicDomain`).
  * Whitespace, schemes (https://, wss://), and trailing slashes are stripped;
@@ -201,14 +220,14 @@ export const TACConfigSchema = z
      * TACServer also registers its WebSocket route at this path. Override only if
      * you mount the route at a non-default path. Must start with '/'.
      */
-    voiceWebsocketPath: voicePathSchema('/ws'),
+    voiceWebsocketPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceWebsocketPath),
 
     /**
      * Path the ConversationRelay action callback is served at. Same role as
      * voiceWebsocketPath but for the `<Connect action=...>` cleanup callback.
      * Must start with '/'.
      */
-    voiceActionPath: voicePathSchema('/conversation-relay-callback'),
+    voiceActionPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceActionPath),
 
     /**
      * Base path for the call-event callbacks (status, async AMD, recording).
@@ -216,7 +235,18 @@ export const TACConfigSchema = z
      * `<base>/amd`, `<base>/recording` — so the route identifies the event. Same
      * role as voiceActionPath. Must start with '/'.
      */
-    voiceCallEventPath: voicePathSchema('/twilio/call-events'),
+    voiceCallEventPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceCallEventPath),
+    /**
+     * Add `?accountSid=<accountSid>` to the callback URLs TAC builds: the
+     * ConversationRelay WebSocket and `<Connect action>` URLs, and call-event
+     * callbacks. A multi-tenant `TACServer` reads the tenant from that
+     * parameter, because those requests carry no Account SID of their own
+     * (the WebSocket upgrade) or carry it only optionally. `createTACInstanceCache`
+     * turns it on for every TAC it builds. URLs an app supplies itself, and
+     * the Media Streams `<Stream>` URL (which rejects query strings), are left
+     * as they are. Default: false.
+     */
+    accountSidInCallbackUrls: z.boolean().default(false),
     cintelConfigurationId: z.string().optional(),
     cintelSummaryOperatorSid: z.string().optional(),
     region: z

@@ -61,6 +61,8 @@ export class TACConfig {
   public readonly voiceActionPath: string;
   /** Base path the call-event callbacks are served under (default '/twilio/call-events'). */
   public readonly voiceCallEventPath: string;
+  /** See `accountSidInCallbackUrls` in the config schema. */
+  public readonly accountSidInCallbackUrls: boolean;
   public readonly cintelConfigurationId?: string;
   public readonly cintelSummaryOperatorSid?: string;
   /** Optional Twilio region subdomain for API routing (e.g. transforms base URLs to `https://{product}.{region}.twilio.com`) */
@@ -109,6 +111,7 @@ export class TACConfig {
     this.voiceWebsocketPath = validatedConfig.voiceWebsocketPath;
     this.voiceActionPath = validatedConfig.voiceActionPath;
     this.voiceCallEventPath = validatedConfig.voiceCallEventPath;
+    this.accountSidInCallbackUrls = validatedConfig.accountSidInCallbackUrls;
     if (validatedConfig.cintelConfigurationId) {
       this.cintelConfigurationId = validatedConfig.cintelConfigurationId;
     }
@@ -334,7 +337,7 @@ export class TACConfig {
    * and TACServer registers routes at it, so the two can't drift.
    */
   public callEventPath(kind: CallEventKind): string {
-    return `${this.voiceCallEventPath.replace(/\/+$/, '')}/${kind}`;
+    return callEventPathFor(this.voiceCallEventPath, kind);
   }
 
   /**
@@ -353,7 +356,7 @@ export class TACConfig {
     if (!domain) {
       return undefined;
     }
-    return `https://${domain}${this.callEventPath(kind)}`;
+    return tagCallbackUrl(this, `https://${domain}${this.callEventPath(kind)}`);
   }
 
   /**
@@ -375,4 +378,31 @@ export class TACConfig {
       password: this.authToken,
     };
   }
+}
+
+/**
+ * Add `accountSid` to a callback URL TAC built, when
+ * `accountSidInCallbackUrls` is on; otherwise return it unchanged.
+ *
+ * @internal
+ */
+export function tagCallbackUrl(
+  config: Pick<TACConfig, 'accountSid' | 'accountSidInCallbackUrls'>,
+  url: string
+): string {
+  if (!config.accountSidInCallbackUrls) {
+    return url;
+  }
+  const tagged = new URL(url);
+  tagged.searchParams.set('accountSid', config.accountSid);
+  return tagged.toString();
+}
+
+/**
+ * Path a call-event callback is served at, under a `voiceCallEventPath` base.
+ *
+ * @internal
+ */
+export function callEventPathFor(basePath: string, kind: CallEventKind): string {
+  return `${basePath.replace(/\/+$/, '')}/${kind}`;
 }

@@ -51,6 +51,10 @@ describe('package exports', () => {
     expect(tac.TACServer).toBeDefined();
   });
 
+  it('exports the multi-tenant surface', () => {
+    expect(tac.callEventPathFor).toBeTypeOf('function');
+  });
+
   it('exports the Media Streams provider surface', () => {
     expect(tac.MediaStreamsProviderConfig).toBeDefined();
     expect(tac.MediaStreamsOpenAIProvider).toBeDefined();
