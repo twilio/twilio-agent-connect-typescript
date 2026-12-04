@@ -24,7 +24,7 @@ config({ path: '../.env' });
 
 const ACCOUNT_NUMBER_LENGTH = 8;
 
-// Keyed by conversation id, cleared when the call ends.
+// Keyed by conversation id, cleared in onCallEnded when the call tears down.
 const buffers = new Map<string, string>();
 const accountNumbers = new Map<string, string>();
 
@@ -85,7 +85,11 @@ voiceChannel.onDtmf(async ({ conversationId, digit }) => {
   buffers.set(conversationId, buffer + digit);
 });
 
-tac.onConversationEnded(({ session }) => {
+// Per-call state lives on the instance holding the call's WebSocket, so clean
+// it up in onCallEnded, which fires at teardown on that instance. In
+// orchestrated mode tac.onConversationEnded can fire on another replica (the
+// state here would never be cleared) or before the call is over.
+voiceChannel.onCallEnded(session => {
   buffers.delete(session.conversationId);
   accountNumbers.delete(session.conversationId);
 });

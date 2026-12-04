@@ -310,7 +310,15 @@ export abstract class BaseChannel {
    */
   protected handleError(error: Error, context?: Record<string, unknown>): void {
     this.logger.error(errorLogFields(redactErrorForLog(error)), 'Channel error');
+    this.emitError(error, context);
+  }
 
+  /**
+   * Deliver an error to the app's `onError` callback without logging it. For
+   * callers that have already logged a scrubbed form of the error, because the
+   * error itself may carry data that must not reach the logs.
+   */
+  protected emitError(error: Error, context?: Record<string, unknown>): void {
     if (this.callbacks.onError) {
       if (context) {
         this.callbacks.onError({ error, context });
