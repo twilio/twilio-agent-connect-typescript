@@ -60,6 +60,7 @@ TAC includes examples for different integration approaches. Each one is a self-c
 
 - **[`outbound/`](examples/outbound/)** — Agent-initiated outbound conversations via SMS, RCS, WhatsApp, or Voice
 - **[`handoff/`](examples/handoff/)** — Hand the conversation off to a human agent via a Twilio Studio Flow
+- **[`knowledge/`](examples/knowledge/)** — Answer questions by searching a Twilio Knowledge Base with the knowledge search tool
 - **[`voice-call-events/`](examples/voice-call-events/)** — Answering machine detection, recording, and call disposition on outbound calls — hang up on voicemail, track which calls went unreached
 - **[`voice-dtmf/`](examples/voice-dtmf/)** — Keypad input over ConversationRelay: collect an account number digit by digit and hand it to the agent as context
 - **[`voice-twiml-customization/`](examples/voice-twiml-customization/)** — Customize ConversationRelay TwiML attributes per call
@@ -145,6 +146,7 @@ See [`examples/.env.example`](examples/.env.example) for all available configura
 - `TWILIO_RCS_SENDER_IDS`: For multiple RCS senders, set this comma-separated list instead of `TWILIO_RCS_SENDER_ID`. The first sender is the default sender for outbound
 - `TWILIO_CONVERSATIONS_SERVICE_SID`: Conversations Service SID, starts with `IS` (required for [`chat/`](examples/chat/))
 - `TWILIO_STUDIO_HANDOFF_FLOW_SID`: Studio Flow SID used by `createStudioHandoffTool` to route conversations to a human agent, e.g., via Flex (required for [`handoff/`](examples/handoff/))
+- `TWILIO_KNOWLEDGE_BASE_ID`: Knowledge Base ID, starts with `know_knowledgebase_`, searched by `createKnowledgeSearchToolAsync`; the knowledge base must be ACTIVE (required for [`knowledge/`](examples/knowledge/))
 
 ### Optional (Region)
 
