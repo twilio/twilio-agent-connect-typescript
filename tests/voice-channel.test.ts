@@ -2743,6 +2743,109 @@ describe('VoiceChannel', () => {
       expect(capturedSignals[0].aborted).toBe(true);
     });
 
+    describe('reply after the turn is aborted', () => {
+      const emit = (ws: { _emit: (e: string, b: Buffer) => void }, msg: object) =>
+        ws._emit('message', Buffer.from(JSON.stringify(msg)));
+      const prompt = (voicePrompt: string) => ({
+        type: 'prompt',
+        voicePrompt,
+        lang: 'en-US',
+        last: true,
+      });
+      const sentTokens = (ws: { send: { mock: { calls: any[][] } } }) =>
+        ws.send.mock.calls
+          .map(call => JSON.parse(call[0] as string))
+          .filter(frame => frame.type === 'text')
+          .map(frame => frame.token as string);
+
+      it('does not auto-send a reply the caller interrupted', async () => {
+        const { tac, mockWs } = await setupForInterrupt();
+        let finish!: () => void;
+        const thinking = new Promise<void>(resolve => (finish = resolve));
+        const calls: string[] = [];
+        tac.onMessageReady(async ({ message }) => {
+          calls.push(message);
+          await thinking;
+          return `Reply to ${message}`;
+        });
+
+        emit(mockWs, prompt('Book a flight'));
+        await vi.waitFor(() => expect(calls).toEqual(['Book a flight']));
+
+        emit(mockWs, { type: 'interrupt', utteranceUntilInterrupt: 'Okay,' });
+        emit(mockWs, prompt('Actually, cancel that'));
+        finish();
+
+        await vi.waitFor(() => expect(calls).toEqual(['Book a flight', 'Actually, cancel that']));
+        await vi.waitFor(() =>
+          expect(sentTokens(mockWs)).toContain('Reply to Actually, cancel that')
+        );
+        expect(sentTokens(mockWs)).not.toContain('Reply to Book a flight');
+      });
+
+      it('auto-sends a reply that was not interrupted', async () => {
+        const { tac, mockWs } = await setupForInterrupt();
+        tac.onMessageReady(({ message }) => `Reply to ${message}`);
+
+        emit(mockWs, prompt('Book a flight'));
+
+        await vi.waitFor(() => expect(sentTokens(mockWs)).toContain('Reply to Book a flight'));
+      });
+
+      it('does not auto-send or report an error after the caller hangs up', async () => {
+        const { tac, voiceChannel, mockWs } = await setupForInterrupt();
+        let finish!: () => void;
+        const thinking = new Promise<void>(resolve => (finish = resolve));
+        let returned = false;
+        tac.onMessageReady(async ({ message }) => {
+          await thinking;
+          returned = true;
+          return `Reply to ${message}`;
+        });
+        const errorSpy = vi.spyOn(tac.logger, 'error');
+        const onError = vi.fn();
+        voiceChannel.on('error', onError);
+
+        emit(mockWs, prompt('Book a flight'));
+        await new Promise(resolve => setTimeout(resolve, 10));
+        for (const handler of mockWs._handlers['close'] ?? []) handler(1000, Buffer.from(''));
+        const sendsAtHangUp = mockWs.send.mock.calls.length;
+        finish();
+
+        await vi.waitFor(() => expect(returned).toBe(true));
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(mockWs.send.mock.calls.length).toBe(sendsAtHangUp);
+        expect(errorSpy).not.toHaveBeenCalled();
+        expect(onError).not.toHaveBeenCalled();
+        assertNoResidualState(voiceChannel, 'CHinterrupt_test');
+      });
+
+      it('skips the callback when the turn is interrupted before it runs', async () => {
+        const { tac, voiceChannel, mockWs } = await setupForInterrupt();
+        let memoryReady!: () => void;
+        const memory = new Promise<undefined>(resolve => (memoryReady = () => resolve(undefined)));
+        const memorySpy = vi
+          .spyOn(voiceChannel, 'retrieveMemoryInternal')
+          .mockReturnValueOnce(memory);
+        const calls: string[] = [];
+        tac.onMessageReady(({ message }) => {
+          calls.push(message);
+          return `Reply to ${message}`;
+        });
+
+        emit(mockWs, prompt('Book a flight'));
+        await vi.waitFor(() => expect(memorySpy).toHaveBeenCalled());
+        emit(mockWs, { type: 'interrupt', utteranceUntilInterrupt: '' });
+        memoryReady();
+        emit(mockWs, prompt('Actually, cancel that'));
+
+        await vi.waitFor(() =>
+          expect(sentTokens(mockWs)).toContain('Reply to Actually, cancel that')
+        );
+        expect(calls).toEqual(['Actually, cancel that']);
+      });
+    });
+
     it('should only treat a prompt as a turn when last is true or missing', async () => {
       const { tac, mockWs } = await setupForInterrupt();
 
