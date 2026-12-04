@@ -530,6 +530,20 @@ describe('TACServer multi-tenant mode', () => {
       expect(closed.code).toBe(code);
     });
 
+    it('rejects a host header that is not a valid URL host, and keeps serving', async () => {
+      await start();
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: {
+          'x-twilio-signature': signWs(token(A), { accountSid: A }),
+          'x-forwarded-host': 'example.com:99999',
+        },
+      });
+      expect((await closeOf(ws)).code).toBe(1008);
+
+      const res = await fetch(`${base}/twiml`, { method: 'POST' });
+      expect(res.status).toBe(400);
+    });
+
     it("closes the socket when getTAC returns another account's TAC", async () => {
       getTAC.mockResolvedValue(tenants.get(B)!.tac);
       await start();

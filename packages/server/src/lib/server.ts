@@ -625,7 +625,12 @@ export class TACServer {
   ): boolean {
     const signature = request.headers['x-twilio-signature'] as string;
     const wsProto = this.getForwardedProto(request) === 'https' ? 'wss' : 'ws';
-    const fullUrl = new URL(`${wsProto}://${host}${request.url}`);
+    let fullUrl: URL;
+    try {
+      fullUrl = new URL(`${wsProto}://${host}${request.url}`);
+    } catch {
+      return false;
+    }
     const params: Record<string, string> = {};
     fullUrl.searchParams.forEach((value, key) => {
       params[key] = value;
@@ -745,7 +750,14 @@ export class TACServer {
       for (const [data, isBinary] of buffered) {
         socket.emit('message', data, isBinary);
       }
-    })();
+    })().catch((err: unknown) => {
+      // This handler returns before the lookup settles, so @fastify/websocket
+      // never sees a rejection; an uncaught one would take down every tenant.
+      this.fastify.log.error({ err, accountSid }, 'WebSocket connection failed');
+      if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) {
+        socket.close(1011, 'Service unavailable');
+      }
+    });
   }
 
   /**
