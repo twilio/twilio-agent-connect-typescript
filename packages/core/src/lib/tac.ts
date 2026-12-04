@@ -56,6 +56,12 @@ export type MessageReadyCallback = (params: {
   memory: TACMemoryResponse | undefined;
   session: ConversationSession;
   channel: ChannelType;
+  /**
+   * Set on ConversationRelay voice turns only. Aborted when the caller
+   * interrupts the turn or hangs up. Once it is aborted, a string the callback
+   * returns is not auto-sent, so stop work early when it fires. A message sent
+   * with `channel.sendResponse()` is still sent.
+   */
   abortSignal?: AbortSignal;
 }) => Promise<string | null | void> | string | null | void;
 
@@ -397,6 +403,16 @@ export class TAC {
       // Memory is now fetched by channels based on their memoryMode configuration
       const memory = data.userMemory;
 
+      // The caller interrupted (or hung up) before the callback started,
+      // for example during memory retrieval: the turn is already stale.
+      if (data.abortSignal?.aborted) {
+        this.logger.info(
+          { conversation_id: data.conversationId },
+          'Turn was interrupted before the callback ran, skipping it'
+        );
+        return;
+      }
+
       // Execute callback
       this.logger.debug(
         { conversation_id: data.conversationId },
@@ -420,7 +436,15 @@ export class TAC {
 
         // Auto-send if callback returned a string
         if (typeof response === 'string') {
-          if (response === '') {
+          if (data.abortSignal?.aborted) {
+            // Speaking a reply to an utterance the caller talked over (or after
+            // they hung up) is stale. Streaming replies stop on the same signal
+            // in ConversationRelayProvider.sendStreamingResponse.
+            this.logger.info(
+              { conversation_id: data.conversationId },
+              'Turn was interrupted, skipping auto-send'
+            );
+          } else if (response === '') {
             this.logger.warn(
               { conversation_id: data.conversationId },
               'Callback returned empty string, skipping auto-send'
