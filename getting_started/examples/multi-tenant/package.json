@@ -1,0 +1,21 @@
+{
+  "name": "tac-example-multi-tenant",
+  "version": "1.0.0",
+  "description": "One TACServer serving several Twilio accounts with Twilio Agent Connect",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts | pino-pretty",
+    "start": "tsx src/index.ts | pino-pretty"
+  },
+  "dependencies": {
+    "twilio-agent-connect": "file:../../..",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "pino-pretty": "^13.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

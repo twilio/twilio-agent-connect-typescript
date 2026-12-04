@@ -6,4 +6,4 @@
  */
 
 export { TACServer } from './lib/server';
-export type { TACServerConfig } from './lib/server';
+export type { TACServerConfig, MultiTenantTACServerConfig, GetTAC } from './lib/server';
