@@ -77,8 +77,98 @@ export function withScrubbing(logger: Logger): Logger {
   return wrapped;
 }
 
+/**
+ * Accepted level names, upper-cased, mapped to pino levels: pino's own names
+ * plus `WARNING` and `CRITICAL`, the names the Twilio Python SDK documents for
+ * the same `TWILIO_LOG_LEVEL` variable.
+ */
+const LOG_LEVELS: Readonly<Record<string, pino.LevelWithSilent>> = {
+  TRACE: 'trace',
+  DEBUG: 'debug',
+  INFO: 'info',
+  WARN: 'warn',
+  WARNING: 'warn',
+  ERROR: 'error',
+  FATAL: 'fatal',
+  CRITICAL: 'fatal',
+  SILENT: 'silent',
+};
+
+const LEVEL_NAMES = 'trace, debug, info, warn (or warning), error, fatal (or critical), silent';
+
+/** `TWILIO_LOG_LEVEL` values already warned about, so each is reported once per process. */
+const warnedEnvLevels = new Set<string>();
+
+/**
+ * Forget which `TWILIO_LOG_LEVEL` values were warned about, so tests can
+ * expect a warning regardless of order.
+ *
+ * @internal
+ */
+export function resetLogLevelWarnings(): void {
+  warnedEnvLevels.clear();
+}
+
+/**
+ * Parse a log level name, case-insensitive and ignoring surrounding whitespace.
+ *
+ * @returns The pino level, or `undefined` if the name isn't one.
+ * @internal
+ */
+export function parseLogLevel(name: string): pino.LevelWithSilent | undefined {
+  return LOG_LEVELS[name.trim().toUpperCase()];
+}
+
+/**
+ * The level set by `TWILIO_LOG_LEVEL`, or `info` when it's unset or empty.
+ * The variable is deployment config, so an unrecognized value falls back to
+ * `info` with a process warning (code `TAC_INVALID_LOG_LEVEL`, once per value)
+ * rather than stopping the app from starting. The setup wizard uses it too.
+ *
+ * @internal
+ */
+export function logLevelFromEnv(): pino.LevelWithSilent {
+  const fromEnv = process.env.TWILIO_LOG_LEVEL;
+  if (!fromEnv?.trim()) return 'info';
+  const level = parseLogLevel(fromEnv);
+  if (level !== undefined) return level;
+
+  if (!warnedEnvLevels.has(fromEnv)) {
+    warnedEnvLevels.add(fromEnv);
+    process.emitWarning(
+      `TWILIO_LOG_LEVEL="${fromEnv}" is not a log level, so logging falls back to info. Use one of: ${LEVEL_NAMES}.`,
+      { code: 'TAC_INVALID_LOG_LEVEL' }
+    );
+  }
+  return 'info';
+}
+
+/**
+ * The level for a new logger. An explicit level must be valid: a bad one is a
+ * bug in the calling code. Otherwise the level comes from `TWILIO_LOG_LEVEL`.
+ */
+function loggerLevel(explicit: string | undefined): pino.LevelWithSilent {
+  if (!explicit?.trim()) return logLevelFromEnv();
+  const level = parseLogLevel(explicit);
+  if (level === undefined) {
+    throw new Error(`Invalid log level "${explicit}". Use one of: ${LEVEL_NAMES}.`);
+  }
+  return level;
+}
+
+/**
+ * Create a pino logger that masks phone numbers and email addresses.
+ *
+ * The level is `options.level` if given, else `TWILIO_LOG_LEVEL`, else `info`.
+ * Level names are case-insensitive: pino's names, plus `WARNING` and
+ * `CRITICAL` as aliases of `warn` and `fatal`.
+ *
+ * @throws If `options.level` isn't a level name. An unrecognized
+ * `TWILIO_LOG_LEVEL` doesn't throw: the logger uses `info` and a process
+ * warning (code `TAC_INVALID_LOG_LEVEL`) names the bad value.
+ */
 export function createLogger(options?: { level?: string; name?: string }): Logger {
-  const level = options?.level || process.env.TWILIO_LOG_LEVEL || 'info';
+  const level = loggerLevel(options?.level);
 
   return pino({
     level,
