@@ -102,6 +102,8 @@ export interface BuildStreamTwiMLInputs {
  * URL resolution so the provider doesn't have to.
  */
 export class TwiMLBuilderMediaStreams extends TwiMLBuilderBase<MediaStreamsTwiMLBuilderConfig> {
+  protected override readonly websocketUrlTakesQuery = false;
+
   /**
    * Build the TwiML XML for one call.
    *
