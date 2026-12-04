@@ -52,6 +52,7 @@ describe('package exports', () => {
   });
 
   it('exports the multi-tenant surface', () => {
+    expect(tac.createTACInstanceCache).toBeTypeOf('function');
     expect(tac.callEventPathFor).toBeTypeOf('function');
   });
 
