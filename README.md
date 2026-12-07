@@ -162,6 +162,31 @@ await server.start();
 
 For configuration details and environment variables, see the [getting started guide](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/README.md).
 
+### Multi-Tenant
+
+To serve several Twilio accounts from one server, give `TACServer` a `getTAC` function instead of a TAC. `createTACInstanceCache` builds one that creates each tenant's TAC on first use and evicts idle ones:
+
+```typescript
+import { createTACInstanceCache, SMSChannel, TACServer } from 'twilio-agent-connect';
+
+const tenants = createTACInstanceCache<Tenant>({
+  getTACConfigurationForAccountSid: async accountSid => {
+    const tenant = await db.tenants.findByAccountSid(accountSid); // your tenant store
+    if (!tenant) return undefined; // not a tenant: the server answers 403
+    return { config: tenant.tacConfig, context: tenant };
+  },
+  configureTACInstance: (tac, accountSid, tenant) => {
+    tac.registerChannel(new SMSChannel(tac));
+    tac.onMessageReady(makeAgent(tenant));
+  },
+});
+
+const server = new TACServer({ getTAC: tenants.getTAC });
+await server.start();
+```
+
+Point every tenant's webhooks at the same server. Each request is matched to its tenant by Account SID and validated with that tenant's auth token. Rate-limit unknown or abusive traffic in a gateway in front of the server.
+
 ## How It Works
 
 TAC simplifies building AI agents by handling the integration between Twilio's communication channels and your LLM:
