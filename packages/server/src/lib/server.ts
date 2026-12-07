@@ -107,9 +107,6 @@ export interface MultiTenantTACServerConfig extends Omit<
    *
    * - have its channels registered (`tac.registerChannel(...)`), since the
    *   server routes each request to the tenant TAC's channels;
-   * - have `accountSidInCallbackUrls` on in its config, so callbacks TAC
-   *   mints (the voice WebSocket, `<Connect action>`, call events) say which
-   *   tenant they belong to;
    * - come back fast on repeat calls. The server calls it before checking the
    *   request's signature, because the tenant's auth token lives on its TAC,
    *   so an uncached `getTAC` lets unsigned requests trigger builds.
@@ -219,7 +216,6 @@ export class TACServer {
     { target: RequestTarget; release: () => void }
   >();
   /** Accounts already warned about untagged callback URLs. */
-  private readonly warnedUntagged = new Set<string>();
 
   /**
    * Single-tenant: serve one TAC.
@@ -487,21 +483,6 @@ export class TACServer {
     );
   }
 
-  private warnIfUntagged(tac: TAC, accountSid: string): void {
-    if (
-      tac.getChannel('voice') &&
-      !tac.getConfig().accountSidInCallbackUrls &&
-      !this.warnedUntagged.has(accountSid)
-    ) {
-      this.warnedUntagged.add(accountSid);
-      this.fastify.log.warn(
-        { accountSid },
-        'Tenant TAC has accountSidInCallbackUrls off, so its voice callbacks ' +
-          '(WebSocket, action, call events) cannot be routed back to it'
-      );
-    }
-  }
-
   /**
    * Look up a tenant's TAC, logging a failure: `'unavailable'` when getTAC
    * threw, `'wrong-account'` when it returned a TAC for another account.
@@ -583,7 +564,9 @@ export class TACServer {
       await reply.code(500).send({ error: 'Internal server error' });
       return;
     }
-    this.warnIfUntagged(tac, accountSid);
+    // So the callbacks this TAC mints (voice WebSocket, `<Connect action>`,
+    // call events) name the tenant they belong to.
+    tac.enableAccountSidInCallbackUrls();
 
     this.requestTargets.set(request, {
       target: targetFor(tac),

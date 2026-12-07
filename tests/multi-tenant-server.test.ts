@@ -21,7 +21,6 @@ function tenantConfig(accountSid: string, overrides: Record<string, unknown> = {
     apiSecret: 'secret',
     phoneNumber: '+15555550100',
     voicePublicDomain: 'agents.example.com',
-    accountSidInCallbackUrls: true,
     ...overrides,
   };
 }
@@ -229,14 +228,12 @@ describe('TACServer multi-tenant mode', () => {
       expect(JSON.stringify(error.mock.calls)).toContain('another account');
     });
 
-    it('warns once per account when a tenant TAC does not tag its callback URLs', async () => {
-      tenants.set(A, await voiceTenant(A, { accountSidInCallbackUrls: false }));
-      const s = await start();
-      const warn = vi.spyOn(s.fastify.log, 'warn');
-      await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
-      await postForm('/twiml', { AccountSid: A, CallSid: 'CA2' }, token(A));
-      const hits = warn.mock.calls.filter(call => JSON.stringify(call).includes('accountSidInCallbackUrls'));
-      expect(hits).toHaveLength(1);
+    it('tags the callback URLs of a TAC built without the cache', async () => {
+      tenants.set(A, await voiceTenant(A));
+      await start();
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain(`accountSid=${A}`);
     });
   });
 
@@ -637,7 +634,7 @@ describe('TACServer single-tenant mode', () => {
   it('still takes a TAC and does not require accountSid', async () => {
     const port = getPort();
     const tac = await TAC.create({
-      config: tenantConfig(A, { accountSidInCallbackUrls: false }),
+      config: tenantConfig(A),
     });
     tac.registerChannel(new VoiceChannel(tac));
     const server = new TACServer(tac, { port });
