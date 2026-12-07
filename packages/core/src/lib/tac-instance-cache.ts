@@ -160,7 +160,7 @@ function requireNumber(name: string, value: number, min: number, integer = false
  * const server = new TACServer({ getTAC: tenants.getTAC });
  * ```
  *
- * Every TAC it builds has `accountSidInCallbackUrls` on, so the callback URLs
+ * Every TAC it builds tags its callback URLs with `accountSid`, so the URLs
  * it hands Twilio route back to the right tenant.
  */
 export function createTACInstanceCache<TContext = undefined>(
@@ -302,9 +302,10 @@ export function createTACInstanceCache<TContext = undefined>(
     }
 
     const tac = await TAC.create({
-      config: { ...result.config, accountSid, accountSidInCallbackUrls: true },
+      config: { ...result.config, accountSid },
       logger: tacLogger.child({ accountSid }),
     });
+    tac.enableAccountSidInCallbackUrls();
     try {
       await options.configureTACInstance(tac, accountSid, result.context as TContext);
     } catch (error) {

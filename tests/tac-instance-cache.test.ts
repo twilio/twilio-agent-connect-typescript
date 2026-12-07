@@ -90,7 +90,6 @@ describe('createTACInstanceCache', () => {
 
     it('turns on accountSid tagging for every TAC it builds', async () => {
       const tac = await makeCache().getTAC(A);
-      expect(tac!.getConfig().accountSidInCallbackUrls).toBe(true);
       expect(tac!.getConfig().callEventUrl('status')).toContain(`accountSid=${A}`);
     });
 
