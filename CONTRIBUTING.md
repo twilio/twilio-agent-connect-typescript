@@ -129,6 +129,7 @@ These tests run in CI with the rest of `npm test`:
 
 - **Signature validation**
   - `tests/server.test.ts` - `TACServer Webhook Validation` (invalid and valid signatures; the `/twiml` and ConversationRelay action routes; a JSON body checked with `validateRequestWithBody` through `bodySHA256`, and rejected without it; form bodies checked as signed parameters; the URL rebuilt behind proxies; routes added on `server.fastify` left alone) and `TACServer WebSocket signature validation` (a missing or invalid signature, or a missing host, is rejected).
+  - `tests/server-unsigned-requests.test.ts` - `TACServer rejects unsigned requests` (the call status, AMD and recording callbacks and the Conversation Intelligence webhook return 403).
   - `tests/voice-channel.test.ts` - `handleConversationRelayCallback()` › `returns 403 on AccountSid mismatch without cleaning up`.
 - **Log hygiene and redaction**
   - `tests/logging.test.ts` - `logging hygiene` (Recall queries and message text aren't logged; addresses are masked in channel logs, app-supplied loggers and Fastify request logs).
