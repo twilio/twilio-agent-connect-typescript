@@ -20,6 +20,12 @@ export type TACConfigurationResult<TContext> = {
   config: Omit<TACConfigInput, 'accountSid'> & { accountSid?: string };
 } & (undefined extends TContext ? { context?: TContext } : { context: TContext });
 
+/**
+ * Checks a request's Twilio signature against a tenant's auth token. `TACServer`
+ * passes one to {@link TACInstanceCache.getTAC} so a forged request builds nothing.
+ */
+export type SignatureCheck = (authToken: string) => boolean;
+
 /** Options for {@link createTACInstanceCache}. */
 export interface TACInstanceCacheOptions<TContext = undefined> {
   /**
@@ -90,8 +96,13 @@ export interface TACInstanceCache {
    * The tenant's TAC, built on first use, or `undefined` for an account that
    * is not a tenant. Rejects when the build fails. Pass it to `TACServer` as
    * `getTAC`, or call it to place outbound calls and messages for a tenant.
+   *
+   * With `verify`, the tenant is looked up and the request's signature checked
+   * against its auth token before a TAC is built; a rejected request gets
+   * `undefined` and builds nothing. `TACServer` passes it; leave it out for
+   * your own calls.
    */
-  getTAC: (accountSid: string) => Promise<TAC | undefined>;
+  getTAC: (accountSid: string, verify?: SignatureCheck) => Promise<TAC | undefined>;
 
   /** Build these tenants' TACs now, before their first request. Never rejects. */
   warm: (accountSids: Iterable<string>) => Promise<TACInstanceCacheWarmResult>;
@@ -132,8 +143,15 @@ interface Entry {
   claimed: boolean;
 }
 
+interface Lookup {
+  generation: number;
+  config: TACConfigInput;
+  context: unknown;
+}
+
 interface Build {
-  promise: Promise<TAC | undefined>;
+  lookup: Lookup;
+  promise: Promise<TAC>;
 }
 
 function requireNumber(name: string, value: number, min: number, integer = false): number {
@@ -211,6 +229,7 @@ export function createTACInstanceCache<TContext = undefined>(
   const tacLogger = options.logger ?? createLogger({ name: 'tac' });
 
   const entries = new Map<string, Entry>();
+  const lookups = new Map<string, Promise<Lookup | undefined>>();
   const builds = new Map<string, Build>();
   const unknownUntil = new Map<string, number>();
   const failures = new Map<string, { retryAt: number; backoffMs: number }>();
@@ -299,13 +318,31 @@ export function createTACInstanceCache<TContext = undefined>(
   const sweepTimer = setInterval(sweep, sweepIntervalMs);
   sweepTimer.unref?.();
 
-  async function build(accountSid: string, generation: number): Promise<TAC | undefined> {
-    const isCurrent = (): boolean => (generations.get(accountSid) ?? 0) === generation;
+  const isCurrent = (accountSid: string, generation: number): boolean =>
+    (generations.get(accountSid) ?? 0) === generation;
 
+  /** Run a lookup or build, backing the account off if it fails. */
+  function guarded<T>(accountSid: string, generation: number, step: Promise<T>): Promise<T> {
+    return step.catch((error: unknown) => {
+      if (!closed && isCurrent(accountSid, generation)) {
+        const previous = failures.get(accountSid)?.backoffMs;
+        const backoffMs = previous ? Math.min(previous * 2, backoffMaxMs) : backoffInitialMs;
+        const waitMs = Math.round(backoffMs * (0.5 + Math.random() / 2));
+        remember(failures, accountSid, { retryAt: Date.now() + waitMs, backoffMs });
+        log.error(
+          { accountSid, waitMs, ...errorLogFields(redactErrorForLog(error)) },
+          'TAC build failed'
+        );
+      }
+      throw error;
+    });
+  }
+
+  async function lookUp(accountSid: string, generation: number): Promise<Lookup | undefined> {
     const result = await options.getTACConfigurationForAccountSid(accountSid);
     if (closed) throw shutdownError();
     if (!result) {
-      if (isCurrent()) {
+      if (isCurrent(accountSid, generation)) {
         remember(unknownUntil, accountSid, Date.now() + unknownAccountTtlMs);
         failures.delete(accountSid);
       }
@@ -320,14 +357,29 @@ export function createTACInstanceCache<TContext = undefined>(
           'getTACConfigurationForAccountSid must return the requested account'
       );
     }
+    return { generation, config: { ...result.config, accountSid }, context: result.context };
+  }
 
+  /** Resolve the account, sharing one resolver call between concurrent requests. */
+  function lookUpOnce(accountSid: string): Promise<Lookup | undefined> {
+    const inFlight = lookups.get(accountSid);
+    if (inFlight) return inFlight;
+    const generation = generations.get(accountSid) ?? 0;
+    const promise = guarded(accountSid, generation, lookUp(accountSid, generation)).finally(() => {
+      if (lookups.get(accountSid) === promise) lookups.delete(accountSid);
+    });
+    lookups.set(accountSid, promise);
+    return promise;
+  }
+
+  async function build(accountSid: string, lookup: Lookup): Promise<TAC> {
     const tac = await TAC.create({
-      config: { ...result.config, accountSid },
+      config: lookup.config,
       logger: tacLogger.child({ accountSid }),
     });
     tac.enableAccountSidInCallbackUrls();
     try {
-      await options.configureTACInstance(tac, accountSid, result.context as TContext);
+      await options.configureTACInstance(tac, accountSid, lookup.context as TContext);
     } catch (error) {
       tac.shutdown({ flushAnalytics: false });
       throw error;
@@ -337,7 +389,7 @@ export function createTACInstanceCache<TContext = undefined>(
       tac.shutdown({ flushAnalytics: false });
       throw shutdownError();
     }
-    if (!isCurrent()) {
+    if (!isCurrent(accountSid, lookup.generation)) {
       // Invalidated mid-build: serve the requests already waiting on it, then
       // let it go. The next request rebuilds from the resolver.
       retire(tac);
@@ -360,32 +412,32 @@ export function createTACInstanceCache<TContext = undefined>(
     return tac;
   }
 
-  function startBuild(accountSid: string): Promise<TAC | undefined> {
-    const generation = generations.get(accountSid) ?? 0;
+  function startBuild(accountSid: string, lookup: Lookup): Build {
     const current: Build = {
-      promise: build(accountSid, generation)
-        .catch((error: unknown) => {
-          if (!closed && (generations.get(accountSid) ?? 0) === generation) {
-            const previous = failures.get(accountSid)?.backoffMs;
-            const backoffMs = previous ? Math.min(previous * 2, backoffMaxMs) : backoffInitialMs;
-            const waitMs = Math.round(backoffMs * (0.5 + Math.random() / 2));
-            remember(failures, accountSid, { retryAt: Date.now() + waitMs, backoffMs });
-            log.error(
-              { accountSid, waitMs, ...errorLogFields(redactErrorForLog(error)) },
-              'TAC build failed'
-            );
-          }
-          throw error;
-        })
-        .finally(() => {
-          if (builds.get(accountSid) === current) builds.delete(accountSid);
-        }),
+      lookup,
+      promise: guarded(accountSid, lookup.generation, build(accountSid, lookup)).finally(() => {
+        if (builds.get(accountSid) === current) builds.delete(accountSid);
+      }),
     };
-    builds.set(accountSid, current);
-    return current.promise;
+    // An invalidated lookup still serves its own waiters, but no new requests.
+    if (isCurrent(accountSid, lookup.generation)) builds.set(accountSid, current);
+    return current;
   }
 
-  function getTAC(accountSid: string): Promise<TAC | undefined> {
+  /** Check a request against the lookup, then join or start the build. */
+  function buildFor(
+    accountSid: string,
+    lookup: Lookup | undefined,
+    verify: SignatureCheck | undefined
+  ): Promise<TAC | undefined> {
+    if (!lookup) return Promise.resolve(undefined);
+    // Per request, so a forged request can't fail a real one sharing the lookup.
+    if (verify && !verify(lookup.config.authToken)) return Promise.resolve(undefined);
+    const inFlight = builds.get(accountSid);
+    return (inFlight?.lookup === lookup ? inFlight : startBuild(accountSid, lookup)).promise;
+  }
+
+  function getTAC(accountSid: string, verify?: SignatureCheck): Promise<TAC | undefined> {
     if (closed) return Promise.reject(shutdownError());
 
     const entry = entries.get(accountSid);
@@ -395,7 +447,7 @@ export function createTACInstanceCache<TContext = undefined>(
     }
 
     const inFlight = builds.get(accountSid);
-    if (inFlight) return inFlight.promise;
+    if (inFlight) return buildFor(accountSid, inFlight.lookup, verify);
 
     const now = Date.now();
     const unknown = unknownUntil.get(accountSid);
@@ -411,11 +463,12 @@ export function createTACInstanceCache<TContext = undefined>(
       );
     }
 
-    return startBuild(accountSid);
+    return lookUpOnce(accountSid).then(lookup => buildFor(accountSid, lookup, verify));
   }
 
   function invalidate(accountSid: string): void {
     generations.set(accountSid, (generations.get(accountSid) ?? 0) + 1);
+    lookups.delete(accountSid);
     builds.delete(accountSid);
     unknownUntil.delete(accountSid);
     failures.delete(accountSid);
@@ -447,6 +500,7 @@ export function createTACInstanceCache<TContext = undefined>(
     for (const tac of draining) tac.shutdown({ flushAnalytics: false });
     entries.clear();
     draining.clear();
+    lookups.clear();
     builds.clear();
     await shutdownAnalytics();
   }

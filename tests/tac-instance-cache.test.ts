@@ -182,6 +182,50 @@ describe('createTACInstanceCache', () => {
     });
   });
 
+  describe('signature check', () => {
+    it("checks the tenant's auth token before building", async () => {
+      const verify = vi.fn(() => true);
+      expect(await makeCache().getTAC(A, verify)).toBeInstanceOf(TAC);
+      expect(verify).toHaveBeenCalledWith(`token-${A}`);
+      expect(configure).toHaveBeenCalledTimes(1);
+    });
+
+    it('builds nothing for a rejected request', async () => {
+      const tenantsCache = makeCache();
+      expect(await tenantsCache.getTAC(A, () => false)).toBeUndefined();
+      expect(configure).not.toHaveBeenCalled();
+      expect(tenantsCache.size).toBe(0);
+      // Not remembered as unknown: a signed request still gets the TAC.
+      expect(await tenantsCache.getTAC(A, () => true)).toBeInstanceOf(TAC);
+      expect(resolver).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not let a forged request fail a real one sharing the lookup', async () => {
+      const tenantsCache = makeCache();
+      const [forged, real] = await Promise.all([
+        tenantsCache.getTAC(A, () => false),
+        tenantsCache.getTAC(A, () => true),
+      ]);
+      expect(forged).toBeUndefined();
+      expect(real).toBeInstanceOf(TAC);
+      expect(resolver).toHaveBeenCalledTimes(1);
+      expect(configure).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks requests that arrive during the build', async () => {
+      let finish!: () => void;
+      configure.mockImplementationOnce(() => new Promise<void>(resolve => (finish = resolve)));
+      const tenantsCache = makeCache();
+      const real = tenantsCache.getTAC(A, () => true);
+      await vi.waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
+
+      expect(await tenantsCache.getTAC(A, () => false)).toBeUndefined();
+      finish();
+      expect(await real).toBeInstanceOf(TAC);
+      expect(resolver).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe('unknown accounts', () => {
     it('returns undefined for an account the resolver does not know', async () => {
       expect(await makeCache().getTAC(sid(99))).toBeUndefined();
