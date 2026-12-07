@@ -175,6 +175,8 @@ describe('TACServer multi-tenant mode', () => {
       const messages = warn.mock.calls.map(call => call[1]);
       expect(messages).toContain('Unknown account');
       expect(messages).toContain('Invalid Twilio webhook signature');
+      const badSignature = warn.mock.calls.find(call => call[1] === 'Invalid Twilio webhook signature');
+      expect(badSignature?.[0]).toMatchObject({ accountSid: A });
     });
 
     it('returns 400 when the Account SID is missing', async () => {

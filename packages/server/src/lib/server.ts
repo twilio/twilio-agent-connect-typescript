@@ -420,7 +420,11 @@ export class TACServer {
   /**
    * Whether an HTTP request carries a valid Twilio signature for `authToken`.
    */
-  private isValidRequestSignature(request: FastifyRequest, authToken: string): boolean {
+  private isValidRequestSignature(
+    request: FastifyRequest,
+    authToken: string,
+    accountSid?: string
+  ): boolean {
     const signature = request.headers['x-twilio-signature'] as string;
     const url = this.getWebhookUrl(request);
 
@@ -437,7 +441,10 @@ export class TACServer {
     }
 
     if (!isValid) {
-      this.fastify.log.warn({ url, hasSignature: !!signature }, 'Invalid Twilio webhook signature');
+      this.fastify.log.warn(
+        { url, accountSid, hasSignature: !!signature },
+        'Invalid Twilio webhook signature'
+      );
     }
     return isValid;
   }
@@ -551,7 +558,7 @@ export class TACServer {
       await reply.code(403).send(FORBIDDEN_BODY);
       return;
     }
-    if (!this.isValidRequestSignature(request, tac.getConfig().authToken)) {
+    if (!this.isValidRequestSignature(request, tac.getConfig().authToken, accountSid)) {
       await reply.code(403).send(FORBIDDEN_BODY);
       return;
     }
