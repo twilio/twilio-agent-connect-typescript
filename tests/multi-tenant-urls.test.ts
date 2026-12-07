@@ -13,8 +13,8 @@ const noopLogger = {
   error: () => {},
 } as unknown as Logger;
 
-function makeConfig(overrides: Record<string, unknown> = {}): TACConfig {
-  return new TACConfig({
+function makeConfig(overrides: Record<string, unknown> = {}, tagged = false): TACConfig {
+  const config = new TACConfig({
     accountSid: ACCOUNT_SID,
     authToken: 'token',
     apiKey: 'SKkey',
@@ -23,6 +23,9 @@ function makeConfig(overrides: Record<string, unknown> = {}): TACConfig {
     voicePublicDomain: 'agents.example.com',
     ...overrides,
   });
+  // What TAC.enableAccountSidInCallbackUrls() sets (covered in multi-tenant-tac.test.ts).
+  if (tagged) config.accountSidInCallbackUrls = true;
+  return config;
 }
 
 function relayTwiml(config: TACConfig, perCall?: Record<string, unknown>): string {
@@ -31,7 +34,7 @@ function relayTwiml(config: TACConfig, perCall?: Record<string, unknown>): strin
   return builder.buildResolved('test', merged);
 }
 
-describe('accountSidInCallbackUrls', () => {
+describe('accountSid in callback URLs', () => {
   it('defaults to off, so single-tenant URLs are unchanged', () => {
     const config = makeConfig();
     expect(config.accountSidInCallbackUrls).toBe(false);
@@ -44,7 +47,7 @@ describe('accountSidInCallbackUrls', () => {
   });
 
   it('adds accountSid to call-event callback URLs', () => {
-    const config = makeConfig({ accountSidInCallbackUrls: true });
+    const config = makeConfig({}, true);
     for (const kind of ['status', 'amd', 'recording'] as const) {
       expect(config.callEventUrl(kind)).toBe(
         `https://agents.example.com/twilio/call-events/${kind}?accountSid=${ACCOUNT_SID}`
@@ -53,7 +56,7 @@ describe('accountSidInCallbackUrls', () => {
   });
 
   it('adds accountSid to the ConversationRelay WebSocket and action URLs', () => {
-    const twiml = relayTwiml(makeConfig({ accountSidInCallbackUrls: true }));
+    const twiml = relayTwiml(makeConfig({}, true));
     expect(twiml).toContain(`url="wss://agents.example.com/ws?accountSid=${ACCOUNT_SID}"`);
     expect(twiml).toContain(
       `action="https://agents.example.com/conversation-relay-callback?accountSid=${ACCOUNT_SID}"`
@@ -61,10 +64,7 @@ describe('accountSidInCallbackUrls', () => {
   });
 
   it('tags URLs built on instancePublicDomain', () => {
-    const config = makeConfig({
-      accountSidInCallbackUrls: true,
-      instancePublicDomain: 'replica-1.example.com',
-    });
+    const config = makeConfig({ instancePublicDomain: 'replica-1.example.com' }, true);
     expect(config.callEventUrl('amd')).toBe(
       `https://replica-1.example.com/twilio/call-events/amd?accountSid=${ACCOUNT_SID}`
     );
@@ -74,7 +74,7 @@ describe('accountSidInCallbackUrls', () => {
   });
 
   it('leaves app-supplied WebSocket and action URLs alone', () => {
-    const twiml = relayTwiml(makeConfig({ accountSidInCallbackUrls: true }), {
+    const twiml = relayTwiml(makeConfig({}, true), {
       websocketUrl: 'wss://custom.example.com/socket',
       actionUrl: 'https://custom.example.com/action',
     });
@@ -83,7 +83,7 @@ describe('accountSidInCallbackUrls', () => {
   });
 
   it('does not tag the Media Streams <Stream> URL, which rejects query strings', () => {
-    const config = makeConfig({ accountSidInCallbackUrls: true });
+    const config = makeConfig({}, true);
     const builder = new TwiMLBuilderMediaStreams(config, {}, noopLogger);
     const twiml = builder.build('test');
     expect(twiml).toContain('url="wss://agents.example.com/ws"');
@@ -91,11 +91,14 @@ describe('accountSidInCallbackUrls', () => {
   });
 
   it('returns undefined for call-event URLs without a public domain', () => {
-    const config = makeConfig({ accountSidInCallbackUrls: true, voicePublicDomain: undefined });
+    const config = makeConfig({ voicePublicDomain: undefined }, true);
     expect(config.callEventUrl('status')).toBeUndefined();
   });
 
-  it('rejects a non-boolean value', () => {
-    expect(() => makeConfig({ accountSidInCallbackUrls: 'yes' })).toThrow();
+  it('cannot be turned on from config', () => {
+    const config = makeConfig({ accountSidInCallbackUrls: true });
+    expect(config.callEventUrl('status')).toBe(
+      'https://agents.example.com/twilio/call-events/status'
+    );
   });
 });

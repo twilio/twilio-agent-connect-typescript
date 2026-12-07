@@ -236,17 +236,6 @@ export const TACConfigSchema = z
      * role as voiceActionPath. Must start with '/'.
      */
     voiceCallEventPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceCallEventPath),
-    /**
-     * Add `?accountSid=<accountSid>` to the callback URLs TAC builds: the
-     * ConversationRelay WebSocket and `<Connect action>` URLs, and call-event
-     * callbacks. A multi-tenant `TACServer` reads the tenant from that
-     * parameter, because those requests carry no Account SID of their own
-     * (the WebSocket upgrade) or carry it only optionally. `createTACInstanceCache`
-     * turns it on for every TAC it builds. URLs an app supplies itself, and
-     * the Media Streams `<Stream>` URL (which rejects query strings), are left
-     * as they are. Default: false.
-     */
-    accountSidInCallbackUrls: z.boolean().default(false),
     cintelConfigurationId: z.string().optional(),
     cintelSummaryOperatorSid: z.string().optional(),
     region: z

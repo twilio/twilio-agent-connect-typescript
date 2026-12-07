@@ -61,8 +61,15 @@ export class TACConfig {
   public readonly voiceActionPath: string;
   /** Base path the call-event callbacks are served under (default '/twilio/call-events'). */
   public readonly voiceCallEventPath: string;
-  /** See `accountSidInCallbackUrls` in the config schema. */
-  public readonly accountSidInCallbackUrls: boolean;
+  /**
+   * Whether callback URLs TAC builds carry `accountSid`. Off unless a
+   * multi-tenant `TACServer` or `createTACInstanceCache` turns it on through
+   * {@link TAC.enableAccountSidInCallbackUrls}: only that server reads the
+   * tag back, so it is not an app setting.
+   *
+   * @internal
+   */
+  public accountSidInCallbackUrls = false;
   public readonly cintelConfigurationId?: string;
   public readonly cintelSummaryOperatorSid?: string;
   /** Optional Twilio region subdomain for API routing (e.g. transforms base URLs to `https://{product}.{region}.twilio.com`) */
@@ -111,7 +118,6 @@ export class TACConfig {
     this.voiceWebsocketPath = validatedConfig.voiceWebsocketPath;
     this.voiceActionPath = validatedConfig.voiceActionPath;
     this.voiceCallEventPath = validatedConfig.voiceCallEventPath;
-    this.accountSidInCallbackUrls = validatedConfig.accountSidInCallbackUrls;
     if (validatedConfig.cintelConfigurationId) {
       this.cintelConfigurationId = validatedConfig.cintelConfigurationId;
     }
@@ -381,8 +387,8 @@ export class TACConfig {
 }
 
 /**
- * Add `accountSid` to a callback URL TAC built, when
- * `accountSidInCallbackUrls` is on; otherwise return it unchanged.
+ * Add `accountSid` to a callback URL TAC built, when the TAC is served by a
+ * multi-tenant server; otherwise return it unchanged.
  *
  * @internal
  */

@@ -510,6 +510,17 @@ export class TAC {
   }
 
   /**
+   * Add `accountSid` to the callback URLs this TAC builds. Called by the
+   * multi-tenant `TACServer` and `createTACInstanceCache`, which route
+   * callbacks by that tag.
+   *
+   * @internal
+   */
+  public enableAccountSidInCallbackUrls(): void {
+    this.config.accountSidInCallbackUrls = true;
+  }
+
+  /**
    * Whether an `onConversationEnded` handler is registered. Channels check this
    * before rebuilding a session from Conversation Orchestrator: with no
    * handler, there is nothing to hand it to.

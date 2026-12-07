@@ -95,7 +95,9 @@ describe('TAC.shutdown analytics flush', () => {
   });
 
   it('skips the flush with flushAnalytics: false, and still shuts down channels', async () => {
-    const tac = await TAC.create({ config: { ...config, voicePublicDomain: 'agents.example.com' } });
+    const tac = await TAC.create({
+      config: { ...config, voicePublicDomain: 'agents.example.com' },
+    });
     const voice = new VoiceChannel(tac);
     tac.registerChannel(voice);
     const channelShutdown = vi.spyOn(voice, 'shutdown');
@@ -103,5 +105,18 @@ describe('TAC.shutdown analytics flush', () => {
     expect(mockShutdownAnalytics).not.toHaveBeenCalled();
     expect(channelShutdown).toHaveBeenCalledTimes(1);
     expect(tac.getChannel('voice')).toBeUndefined();
+  });
+});
+
+describe('TAC.enableAccountSidInCallbackUrls', () => {
+  it('tags the callback URLs the TAC builds', async () => {
+    const tac = await TAC.create({
+      config: { ...config, voicePublicDomain: 'agents.example.com' },
+    });
+    expect(tac.getConfig().callEventUrl('status')).not.toContain('accountSid=');
+    tac.enableAccountSidInCallbackUrls();
+    expect(tac.getConfig().callEventUrl('status')).toBe(
+      `https://agents.example.com/twilio/call-events/status?accountSid=${config.accountSid}`
+    );
   });
 });
