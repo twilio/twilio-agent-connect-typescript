@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { AxiosError, AxiosHeaders } from 'axios';
 
 const { mockShutdownAnalytics } = vi.hoisted(() => ({
   mockShutdownAnalytics: vi.fn().mockResolvedValue(undefined),
@@ -56,6 +57,8 @@ describe('createTACInstanceCache', () => {
 
   beforeEach(() => {
     vi.useFakeTimers({ now: 0 });
+    // No backoff jitter unless a test asks for it.
+    vi.spyOn(Math, 'random').mockReturnValue(0.999999);
     mockShutdownAnalytics.mockClear();
     tenants = new Map([
       [A, { agent: 'alpha' }],
@@ -209,6 +212,17 @@ describe('createTACInstanceCache', () => {
       expect(await tenantsCache.getTAC(sid(99))).toBeInstanceOf(TAC);
     });
 
+    it('forgets the oldest unknown account past 10,000', async () => {
+      const tenantsCache = makeCache();
+      for (let n = 1_000; n < 11_001; n++) await tenantsCache.getTAC(sid(n));
+      expect(resolver).toHaveBeenCalledTimes(10_001);
+
+      await tenantsCache.getTAC(sid(11_000));
+      expect(resolver).toHaveBeenCalledTimes(10_001);
+      await tenantsCache.getTAC(sid(1_000));
+      expect(resolver).toHaveBeenCalledTimes(10_002);
+    });
+
     it('does not count unknown accounts toward maxTenants', async () => {
       const tenantsCache = makeCache({ maxTenants: 1 });
       await tenantsCache.getTAC(sid(99));
@@ -249,6 +263,50 @@ describe('createTACInstanceCache', () => {
       vi.advanceTimersByTime(200);
       await expect(tenantsCache.getTAC(A)).rejects.toThrow('db down');
       expect(resolver).toHaveBeenCalledTimes(4);
+    });
+
+    it('shortens each wait by up to half, at random', async () => {
+      vi.mocked(Math.random).mockReturnValue(0);
+      resolver.mockRejectedValue(new Error('db down'));
+      const tenantsCache = makeCache({ buildRetryBackoffMs: { initial: 1_000, max: 8_000 } });
+
+      await expect(tenantsCache.getTAC(A)).rejects.toThrow('db down');
+      vi.advanceTimersByTime(499);
+      await expect(tenantsCache.getTAC(A)).rejects.toThrow(/backing off/i);
+      vi.advanceTimersByTime(2);
+      await expect(tenantsCache.getTAC(A)).rejects.toThrow('db down');
+      expect(resolver).toHaveBeenCalledTimes(2);
+    });
+
+    it('logs an HTTP error without its request headers', async () => {
+      const logger = createLogger({ name: 'test' });
+      const logged = vi.spyOn(logger, 'error');
+      const headers = new AxiosHeaders({ Authorization: 'Basic c2VjcmV0' });
+      resolver.mockRejectedValueOnce(
+        new AxiosError('Request failed', 'ERR_BAD_RESPONSE', { headers })
+      );
+      await expect(makeCache({ logger }).getTAC(A)).rejects.toThrow('Request failed');
+
+      const [fields] = logged.mock.calls.find(call => call[1] === 'TAC build failed')!;
+      expect(fields).toMatchObject({ accountSid: A, error: 'Request failed' });
+      expect(JSON.stringify(fields)).not.toContain('c2VjcmV0');
+    });
+
+    it('keeps the backoff of a replacement build when an invalidated one finishes later', async () => {
+      let finishStale!: (value: unknown) => void;
+      resolver
+        .mockImplementationOnce(() => new Promise(resolve => (finishStale = resolve)))
+        .mockRejectedValueOnce(new Error('db down'));
+      const tenantsCache = makeCache();
+      const stale = tenantsCache.getTAC(A);
+      await vi.advanceTimersByTimeAsync(0);
+      tenantsCache.invalidate(A);
+      await expect(tenantsCache.getTAC(A)).rejects.toThrow('db down');
+
+      finishStale({ config: tenantConfig(A), context: tenants.get(A) });
+      await stale;
+      await expect(tenantsCache.getTAC(A)).rejects.toThrow(/backing off/i);
+      expect(resolver).toHaveBeenCalledTimes(2);
     });
 
     it('resets the backoff after a successful build', async () => {
@@ -338,25 +396,43 @@ describe('createTACInstanceCache', () => {
       const tenantsCache = makeCache({ maxTenants: 1, sweepIntervalMs: 1_000 });
       const a = await tenantsCache.getTAC(A);
       const release = a!.trackActivity();
-      await tenantsCache.getTAC(B);
+      const b = await tenantsCache.getTAC(B);
+      const releaseB = b!.trackActivity();
       vi.advanceTimersByTime(10);
       expect(tenantsCache.size).toBe(2);
 
       release();
       await vi.advanceTimersByTimeAsync(1_000);
       expect(tenantsCache.size).toBe(1);
+      releaseB();
     });
 
     it('never evicts the TAC it just built', async () => {
       const tenantsCache = makeCache({ maxTenants: 1 });
       const [, b] = await Promise.all([tenantsCache.getTAC(A), tenantsCache.getTAC(B)]);
+      await vi.advanceTimersByTimeAsync(0);
       expect(tenantsCache.size).toBe(1);
       expect(await tenantsCache.getTAC(B)).toBe(b);
+    });
+
+    it('does not evict a new TAC before the requests waiting on its build can mark it busy', async () => {
+      const tenantsCache = makeCache({ maxTenants: 1 });
+      const [a, b] = await Promise.all([tenantsCache.getTAC(A), tenantsCache.getTAC(B)]);
+      const releaseA = a!.trackActivity();
+      const releaseB = b!.trackActivity();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(tenantsCache.size).toBe(2);
+      expect(await tenantsCache.getTAC(A)).toBe(a);
+      expect(resolver).toHaveBeenCalledTimes(2);
+      releaseA();
+      releaseB();
     });
 
     it('does not shut down an evicted TAC that a request picked up in the same tick', async () => {
       const tenantsCache = makeCache({ maxTenants: 1 });
       const a = await tenantsCache.getTAC(A);
+      await vi.advanceTimersByTimeAsync(0);
       const shutdownA = vi.spyOn(a!, 'shutdown');
       // A request receives A, then B's build evicts A before the request's work ends
       const [handedOut] = await Promise.all([tenantsCache.getTAC(A), tenantsCache.getTAC(B)]);

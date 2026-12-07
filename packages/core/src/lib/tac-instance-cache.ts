@@ -2,6 +2,8 @@ import { TAC } from './tac';
 import { createLogger, type Logger } from './logger';
 import { shutdownAnalytics } from './analytics';
 import type { TACConfigInput } from '../types/config';
+import { errorLogFields } from '../util/error-log-fields';
+import { redactErrorForLog } from '../util/log-redaction';
 
 /**
  * What {@link TACInstanceCacheOptions.getTACConfigurationForAccountSid} returns
@@ -59,7 +61,9 @@ export interface TACInstanceCacheOptions<TContext = undefined> {
   /**
    * After a failed build, requests for that account fail fast for `initial`
    * milliseconds, doubling on each further failure up to `max`
-   * (default 1 second to 60 seconds). A successful build resets it.
+   * (default 1 second to 60 seconds). Each wait is randomly shortened by up to
+   * half, so tenants that failed together don't all retry at once. A
+   * successful build resets it.
    */
   buildRetryBackoffMs?: { initial?: number; max?: number };
 
@@ -117,9 +121,15 @@ const DEFAULTS = {
   sweepIntervalMs: 60_000,
 };
 
+// Bounds the memory of unknown accounts and failed builds, which any request
+// naming a well-formed Account SID can add to.
+const MAX_REMEMBERED_ACCOUNTS = 10_000;
+
 interface Entry {
   tac: TAC;
   lastUsedAt: number;
+  /** False until the requests waiting on its build have had a turn to mark it busy. */
+  claimed: boolean;
 }
 
 interface Build {
@@ -212,6 +222,14 @@ export function createTACInstanceCache<TContext = undefined>(
 
   const shutdownError = (): Error => new Error('TAC instance cache is shut down');
 
+  function remember<V>(map: Map<string, V>, accountSid: string, value: V): void {
+    map.delete(accountSid);
+    if (map.size >= MAX_REMEMBERED_ACCOUNTS) {
+      map.delete(map.keys().next().value as string);
+    }
+    map.set(accountSid, value);
+  }
+
   /**
    * Shut a TAC down once it is idle. Checked on the next timer tick rather
    * than now: a request that was just handed this TAC marks itself busy
@@ -246,7 +264,9 @@ export function createTACInstanceCache<TContext = undefined>(
   function enforceCap(protectedSid?: string): void {
     if (entries.size <= maxTenants) return;
     const idle = [...entries]
-      .filter(([accountSid, entry]) => accountSid !== protectedSid && entry.tac.isIdle())
+      .filter(
+        ([accountSid, entry]) => accountSid !== protectedSid && entry.claimed && entry.tac.isIdle()
+      )
       .sort(([, x], [, y]) => lastActive(x) - lastActive(y));
     for (const [accountSid] of idle) {
       if (entries.size <= maxTenants) break;
@@ -286,7 +306,7 @@ export function createTACInstanceCache<TContext = undefined>(
     if (closed) throw shutdownError();
     if (!result) {
       if (isCurrent()) {
-        unknownUntil.set(accountSid, Date.now() + unknownAccountTtlMs);
+        remember(unknownUntil, accountSid, Date.now() + unknownAccountTtlMs);
         failures.delete(accountSid);
       }
       log.info({ accountSid }, 'Account is not a tenant');
@@ -317,16 +337,26 @@ export function createTACInstanceCache<TContext = undefined>(
       tac.shutdown({ flushAnalytics: false });
       throw shutdownError();
     }
-    failures.delete(accountSid);
     if (!isCurrent()) {
       // Invalidated mid-build: serve the requests already waiting on it, then
       // let it go. The next request rebuilds from the resolver.
       retire(tac);
       return tac;
     }
-    entries.set(accountSid, { tac, lastUsedAt: Date.now() });
+    failures.delete(accountSid);
+    const entry: Entry = { tac, lastUsedAt: Date.now(), claimed: false };
+    entries.set(accountSid, entry);
     log.info({ accountSid, size: entries.size }, 'Built TAC');
     enforceCap(accountSid);
+    // Its waiters mark it busy (trackActivity) only after their awaits resume,
+    // so until the next timer tick another build must not evict it as idle.
+    const timer = setTimeout(() => {
+      pendingTimers.delete(timer);
+      entry.claimed = true;
+      enforceCap();
+    }, 0);
+    timer.unref?.();
+    pendingTimers.add(timer);
     return tac;
   }
 
@@ -338,8 +368,12 @@ export function createTACInstanceCache<TContext = undefined>(
           if (!closed && (generations.get(accountSid) ?? 0) === generation) {
             const previous = failures.get(accountSid)?.backoffMs;
             const backoffMs = previous ? Math.min(previous * 2, backoffMaxMs) : backoffInitialMs;
-            failures.set(accountSid, { retryAt: Date.now() + backoffMs, backoffMs });
-            log.error({ accountSid, backoffMs, err: error }, 'TAC build failed');
+            const waitMs = Math.round(backoffMs * (0.5 + Math.random() / 2));
+            remember(failures, accountSid, { retryAt: Date.now() + waitMs, backoffMs });
+            log.error(
+              { accountSid, waitMs, ...errorLogFields(redactErrorForLog(error)) },
+              'TAC build failed'
+            );
           }
           throw error;
         })
