@@ -63,7 +63,7 @@ function parseSummariesContent(jsonContent: string): string[] {
     const parsed = JSON.parse(jsonContent) as unknown;
 
     if (typeof parsed === 'object' && parsed !== null && 'summaries' in parsed) {
-      const summaries = (parsed as { summaries: unknown }).summaries;
+      const summaries = parsed.summaries;
       if (Array.isArray(summaries)) {
         return summaries.filter((s): s is string => typeof s === 'string' && s.trim() !== '');
       }

@@ -247,15 +247,13 @@ export class TwiMLBuilderConversationRelay extends TwiMLBuilderBase<Conversation
       }
     }
 
-    const relay = connect.conversationRelay(
-      relayAttrs as Parameters<typeof connect.conversationRelay>[0]
-    );
+    const relay = connect.conversationRelay(relayAttrs);
 
     // Emit <Language> children, if any.
     if (options.languages && options.languages.length > 0) {
       for (const lang of options.languages) {
         const langAttrs = filterUnsetValues(lang);
-        relay.language(langAttrs as Parameters<typeof relay.language>[0]);
+        relay.language(langAttrs);
       }
     }
 

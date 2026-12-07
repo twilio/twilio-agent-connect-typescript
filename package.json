@@ -58,7 +58,7 @@
     "globals": "^15.0.0",
     "pino-pretty": "^13.0.0",
     "prettier": "^3.0.0",
-    "rimraf": "^5.0.0",
+    "rimraf": "^6.1.4",
     "tsup": "^8.5.1",
     "tsx": "^4.19.2",
     "typedoc": "^0.28.20",
@@ -71,15 +71,15 @@
     "@fastify/formbody": "^8.0.2",
     "@fastify/websocket": "^11.2.0",
     "@segment/analytics-node": "^3.1.0",
-    "axios": "^1.16.0",
+    "axios": "^1.20.0",
     "axios-retry": "^4.5.0",
     "dotenv": "^16.4.7",
-    "fastify": "^5.8.5",
+    "fastify": "^5.12.5",
     "fastify-graceful-shutdown": "^5.0.0",
     "pino": "^9.0.0",
     "twilio": "^5.10.7",
-    "ws": "^8.19.0",
-    "zod": "^4.0.0"
+    "ws": "^8.23.0",
+    "zod": "^4.6.6"
   },
   "peerDependencies": {
     "@openai/agents": "^0.8.0"
@@ -92,5 +92,11 @@
   "engines": {
     "node": ">=22.13.0",
     "npm": ">=9.0.0"
+  },
+  "overrides": {
+    "esbuild": "^0.28.2",
+    "typedoc": {
+      "minimatch": "^11.0.8"
+    }
   }
 }

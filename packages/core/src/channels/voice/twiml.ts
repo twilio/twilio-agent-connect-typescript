@@ -25,6 +25,7 @@ export function stringifyParameterValue(value: unknown): string {
     return JSON.stringify(value);
   }
   // string | number | boolean | bigint | symbol — all safely stringifiable.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
   return String(value as string | number | boolean | bigint);
 }
 
