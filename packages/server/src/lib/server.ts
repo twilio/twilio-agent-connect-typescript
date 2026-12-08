@@ -20,6 +20,7 @@ import {
 } from '@twilio/tac-core';
 import type { CallEventKind } from '@twilio/tac-core';
 import { TAC, VoiceChannel, MessagingChannel, createLogger } from '@twilio/tac-core';
+import type { SignatureCheck } from '@twilio/tac-core';
 
 /**
  * Server configuration options
@@ -85,11 +86,32 @@ export interface TACServerConfig {
   messagingChannels?: MessagingChannel[];
 }
 
+/** A signature check that runs once per auth token and records whether any failed. */
+function memoized(check: SignatureCheck): SignatureCheck & { rejected: boolean } {
+  const results = new Map<string, boolean>();
+  const verify = Object.assign(
+    (authToken: string): boolean => {
+      let ok = results.get(authToken);
+      if (ok === undefined) {
+        ok = check(authToken);
+        results.set(authToken, ok);
+        if (!ok) verify.rejected = true;
+      }
+      return ok;
+    },
+    { rejected: false }
+  );
+  return verify;
+}
+
 /**
  * Returns the TAC serving an Account SID, or `undefined` when the account is
  * not a tenant. See {@link MultiTenantTACServerConfig.getTAC}.
  */
-export type GetTAC = (accountSid: string) => Promise<TAC | undefined> | TAC | undefined;
+export type GetTAC = (
+  accountSid: string,
+  verify: SignatureCheck
+) => Promise<TAC | undefined> | TAC | undefined;
 
 /**
  * Configuration for a multi-tenant {@link TACServer}: one server, one set of
@@ -107,9 +129,12 @@ export interface MultiTenantTACServerConfig extends Omit<
    *
    * - have its channels registered (`tac.registerChannel(...)`), since the
    *   server routes each request to the tenant TAC's channels;
-   * - come back fast on repeat calls. The server calls it before checking the
-   *   request's signature, because the tenant's auth token lives on its TAC,
-   *   so an uncached `getTAC` lets unsigned requests trigger builds.
+   * - come back fast on repeat calls.
+   *
+   * It is passed `verify(authToken)`, which checks the request's signature.
+   * The server checks the returned TAC's token itself too, but by then a TAC
+   * exists: call `verify` before building one, as `createTACInstanceCache`
+   * does, so a forged request builds nothing. Return `undefined` when it fails.
    *
    * A throw answers the request with 503.
    */
@@ -495,11 +520,12 @@ export class TACServer {
    * threw, `'wrong-account'` when it returned a TAC for another account.
    */
   private async lookUpTenant(
-    accountSid: string
+    accountSid: string,
+    verify: SignatureCheck
   ): Promise<TAC | undefined | 'unavailable' | 'wrong-account'> {
     let tac: TAC | undefined;
     try {
-      tac = await this.getTAC!(accountSid);
+      tac = await this.getTAC!(accountSid, verify);
     } catch (err) {
       this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'getTAC failed');
       return 'unavailable';
@@ -544,7 +570,10 @@ export class TACServer {
     }
     const { accountSid } = resolved;
 
-    const tac = await this.lookUpTenant(accountSid);
+    const verify = memoized(authToken =>
+      this.isValidRequestSignature(request, authToken, accountSid)
+    );
+    const tac = await this.lookUpTenant(accountSid, verify);
     if (tac === 'unavailable') {
       await reply.code(503).send({ error: 'Service unavailable' });
       return;
@@ -554,11 +583,12 @@ export class TACServer {
       return;
     }
     if (!tac) {
-      this.fastify.log.warn({ accountSid }, 'Unknown account');
+      // A rejected signature was already logged by the check.
+      if (!verify.rejected) this.fastify.log.warn({ accountSid }, 'Unknown account');
       await reply.code(403).send(FORBIDDEN_BODY);
       return;
     }
-    if (!this.isValidRequestSignature(request, tac.getConfig().authToken, accountSid)) {
+    if (!verify(tac.getConfig().authToken)) {
       await reply.code(403).send(FORBIDDEN_BODY);
       return;
     }
@@ -706,8 +736,11 @@ export class TACServer {
     };
     socket.once('close', onEarlyClose);
 
+    const verify = memoized(authToken =>
+      this.isValidWebSocketSignature(request, host, authToken, true)
+    );
     void (async (): Promise<void> => {
-      const tac = await this.lookUpTenant(accountSid);
+      const tac = await this.lookUpTenant(accountSid, verify);
       socket.off('close', onEarlyClose);
       socket.off('message', buffer);
       if (closedEarly) return;
@@ -716,12 +749,12 @@ export class TACServer {
         socket.close(1011, 'Service unavailable');
         return;
       }
-      if (!tac) {
+      if (!tac && !verify.rejected) {
         this.fastify.log.warn({ accountSid }, 'WebSocket connection rejected: unknown account');
         socket.close(1008, 'Invalid signature');
         return;
       }
-      if (!this.isValidWebSocketSignature(request, host, tac.getConfig().authToken, true)) {
+      if (!tac || !verify(tac.getConfig().authToken)) {
         this.fastify.log.warn(
           { accountSid, hasSignature: !!request.headers['x-twilio-signature'] },
           'WebSocket connection rejected: invalid Twilio signature'

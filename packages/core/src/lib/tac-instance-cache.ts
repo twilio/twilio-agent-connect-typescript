@@ -20,6 +20,12 @@ export type TACConfigurationResult<TContext> = {
   config: Omit<TACConfigInput, 'accountSid'> & { accountSid?: string };
 } & (undefined extends TContext ? { context?: TContext } : { context: TContext });
 
+/**
+ * Checks a request's Twilio signature against a tenant's auth token. `TACServer`
+ * passes one to {@link TACInstanceCache.getTAC} so a forged request builds nothing.
+ */
+export type SignatureCheck = (authToken: string) => boolean;
+
 /** Options for {@link createTACInstanceCache}. */
 export interface TACInstanceCacheOptions<TContext = undefined> {
   /**
@@ -90,8 +96,14 @@ export interface TACInstanceCache {
    * The tenant's TAC, built on first use, or `undefined` for an account that
    * is not a tenant. Rejects when the build fails. Pass it to `TACServer` as
    * `getTAC`, or call it to place outbound calls and messages for a tenant.
+   *
+   * With `verify`, the tenant is looked up and the request's signature checked
+   * against its auth token before a TAC is built; a rejected request gets
+   * `undefined` and builds nothing. `TACServer` passes it; leave it out for
+   * your own calls. A failed build backs the account off; a failed resolver
+   * call does so only for a call made without `verify`.
    */
-  getTAC: (accountSid: string) => Promise<TAC | undefined>;
+  getTAC: (accountSid: string, verify?: SignatureCheck) => Promise<TAC | undefined>;
 
   /** Build these tenants' TACs now, before their first request. Never rejects. */
   warm: (accountSids: Iterable<string>) => Promise<TACInstanceCacheWarmResult>;
@@ -132,8 +144,21 @@ interface Entry {
   claimed: boolean;
 }
 
-interface Build {
-  promise: Promise<TAC | undefined>;
+interface Lookup {
+  generation: number;
+  config: TACConfigInput;
+  context: unknown;
+}
+
+/** One attempt to load an account: a shared lookup, then at most one build. */
+interface Slot {
+  lookup: Promise<Lookup | undefined>;
+  lookupDone: boolean;
+  build?: Promise<TAC>;
+  waiters: number;
+  // Set once a caller that needs no signature check (a direct call or
+  // `warm`) joins. Only then may a failed lookup back the account off.
+  trusted: boolean;
 }
 
 function requireNumber(name: string, value: number, min: number, integer = false): number {
@@ -211,7 +236,9 @@ export function createTACInstanceCache<TContext = undefined>(
   const tacLogger = options.logger ?? createLogger({ name: 'tac' });
 
   const entries = new Map<string, Entry>();
-  const builds = new Map<string, Build>();
+  // The current generation's slot per account. Held until its build
+  // finishes, or until its last waiter leaves without starting one.
+  const slots = new Map<string, Slot>();
   const unknownUntil = new Map<string, number>();
   const failures = new Map<string, { retryAt: number; backoffMs: number }>();
   // Bumped by invalidate, so a build that started before it isn't cached.
@@ -299,13 +326,36 @@ export function createTACInstanceCache<TContext = undefined>(
   const sweepTimer = setInterval(sweep, sweepIntervalMs);
   sweepTimer.unref?.();
 
-  async function build(accountSid: string, generation: number): Promise<TAC | undefined> {
-    const isCurrent = (): boolean => (generations.get(accountSid) ?? 0) === generation;
+  const isCurrent = (accountSid: string, generation: number): boolean =>
+    (generations.get(accountSid) ?? 0) === generation;
 
+  /** Run a lookup or build, backing the account off if it fails. */
+  function guarded<T>(
+    accountSid: string,
+    generation: number,
+    step: Promise<T>,
+    backsOff: () => boolean = () => true
+  ): Promise<T> {
+    return step.catch((error: unknown) => {
+      if (!closed && isCurrent(accountSid, generation) && backsOff()) {
+        const previous = failures.get(accountSid)?.backoffMs;
+        const backoffMs = previous ? Math.min(previous * 2, backoffMaxMs) : backoffInitialMs;
+        const waitMs = Math.round(backoffMs * (0.5 + Math.random() / 2));
+        remember(failures, accountSid, { retryAt: Date.now() + waitMs, backoffMs });
+        log.error(
+          { accountSid, waitMs, ...errorLogFields(redactErrorForLog(error)) },
+          'TAC build failed'
+        );
+      }
+      throw error;
+    });
+  }
+
+  async function lookUp(accountSid: string, generation: number): Promise<Lookup | undefined> {
     const result = await options.getTACConfigurationForAccountSid(accountSid);
     if (closed) throw shutdownError();
     if (!result) {
-      if (isCurrent()) {
+      if (isCurrent(accountSid, generation)) {
         remember(unknownUntil, accountSid, Date.now() + unknownAccountTtlMs);
         failures.delete(accountSid);
       }
@@ -320,14 +370,49 @@ export function createTACInstanceCache<TContext = undefined>(
           'getTACConfigurationForAccountSid must return the requested account'
       );
     }
+    return { generation, config: { ...result.config, accountSid }, context: result.context };
+  }
 
+  function closeSlot(accountSid: string, slot: Slot): void {
+    if (slots.get(accountSid) === slot) slots.delete(accountSid);
+  }
+
+  /** Close a slot no request can still build from: lookup done, no waiters, no build. */
+  function closeIfUnused(accountSid: string, slot: Slot): void {
+    if (slot.waiters === 0 && !slot.build && slot.lookupDone) closeSlot(accountSid, slot);
+  }
+
+  function openSlot(accountSid: string): Slot {
+    const generation = generations.get(accountSid) ?? 0;
+    // A lookup runs before any signature check, so a forged request can
+    // trigger one. Its failure backs the account off only for a trusted
+    // caller; otherwise forged traffic could lock out the real tenant.
+    const slot: Slot = {
+      lookup: guarded(
+        accountSid,
+        generation,
+        lookUp(accountSid, generation),
+        () => slot.trusted
+      ).finally(() => {
+        slot.lookupDone = true;
+        closeIfUnused(accountSid, slot);
+      }),
+      lookupDone: false,
+      waiters: 0,
+      trusted: false,
+    };
+    slots.set(accountSid, slot);
+    return slot;
+  }
+
+  async function build(accountSid: string, lookup: Lookup): Promise<TAC> {
     const tac = await TAC.create({
-      config: { ...result.config, accountSid },
+      config: lookup.config,
       logger: tacLogger.child({ accountSid }),
     });
     tac.enableAccountSidInCallbackUrls();
     try {
-      await options.configureTACInstance(tac, accountSid, result.context as TContext);
+      await options.configureTACInstance(tac, accountSid, lookup.context as TContext);
     } catch (error) {
       tac.shutdown({ flushAnalytics: false });
       throw error;
@@ -337,7 +422,7 @@ export function createTACInstanceCache<TContext = undefined>(
       tac.shutdown({ flushAnalytics: false });
       throw shutdownError();
     }
-    if (!isCurrent()) {
+    if (!isCurrent(accountSid, lookup.generation)) {
       // Invalidated mid-build: serve the requests already waiting on it, then
       // let it go. The next request rebuilds from the resolver.
       retire(tac);
@@ -360,32 +445,34 @@ export function createTACInstanceCache<TContext = undefined>(
     return tac;
   }
 
-  function startBuild(accountSid: string): Promise<TAC | undefined> {
-    const generation = generations.get(accountSid) ?? 0;
-    const current: Build = {
-      promise: build(accountSid, generation)
-        .catch((error: unknown) => {
-          if (!closed && (generations.get(accountSid) ?? 0) === generation) {
-            const previous = failures.get(accountSid)?.backoffMs;
-            const backoffMs = previous ? Math.min(previous * 2, backoffMaxMs) : backoffInitialMs;
-            const waitMs = Math.round(backoffMs * (0.5 + Math.random() / 2));
-            remember(failures, accountSid, { retryAt: Date.now() + waitMs, backoffMs });
-            log.error(
-              { accountSid, waitMs, ...errorLogFields(redactErrorForLog(error)) },
-              'TAC build failed'
-            );
-          }
-          throw error;
-        })
-        .finally(() => {
-          if (builds.get(accountSid) === current) builds.delete(accountSid);
-        }),
-    };
-    builds.set(accountSid, current);
-    return current.promise;
+  function startBuild(accountSid: string, slot: Slot, lookup: Lookup): Promise<TAC> {
+    return guarded(accountSid, lookup.generation, build(accountSid, lookup)).finally(() =>
+      closeSlot(accountSid, slot)
+    );
   }
 
-  function getTAC(accountSid: string): Promise<TAC | undefined> {
+  /** Wait on the slot's lookup, check the request against it, then join or start its build. */
+  async function joinSlot(
+    accountSid: string,
+    slot: Slot,
+    verify: SignatureCheck | undefined
+  ): Promise<TAC | undefined> {
+    slot.waiters++;
+    if (!verify) slot.trusted = true;
+    try {
+      const lookup = await slot.lookup;
+      if (!lookup) return undefined;
+      // Per request, so a forged request can't fail a real one sharing the lookup.
+      if (verify && !verify(lookup.config.authToken)) return undefined;
+      slot.build ??= startBuild(accountSid, slot, lookup);
+      return await slot.build;
+    } finally {
+      slot.waiters--;
+      closeIfUnused(accountSid, slot);
+    }
+  }
+
+  function getTAC(accountSid: string, verify?: SignatureCheck): Promise<TAC | undefined> {
     if (closed) return Promise.reject(shutdownError());
 
     const entry = entries.get(accountSid);
@@ -393,9 +480,6 @@ export function createTACInstanceCache<TContext = undefined>(
       entry.lastUsedAt = Date.now();
       return Promise.resolve(entry.tac);
     }
-
-    const inFlight = builds.get(accountSid);
-    if (inFlight) return inFlight.promise;
 
     const now = Date.now();
     const unknown = unknownUntil.get(accountSid);
@@ -411,12 +495,14 @@ export function createTACInstanceCache<TContext = undefined>(
       );
     }
 
-    return startBuild(accountSid);
+    return joinSlot(accountSid, slots.get(accountSid) ?? openSlot(accountSid), verify);
   }
 
   function invalidate(accountSid: string): void {
     generations.set(accountSid, (generations.get(accountSid) ?? 0) + 1);
-    builds.delete(accountSid);
+    // Requests already waiting keep the old slot and share its build,
+    // which isn't cached.
+    slots.delete(accountSid);
     unknownUntil.delete(accountSid);
     failures.delete(accountSid);
     evict(accountSid, 'invalidate');
@@ -447,7 +533,7 @@ export function createTACInstanceCache<TContext = undefined>(
     for (const tac of draining) tac.shutdown({ flushAnalytics: false });
     entries.clear();
     draining.clear();
-    builds.clear();
+    slots.clear();
     await shutdownAnalytics();
   }
 

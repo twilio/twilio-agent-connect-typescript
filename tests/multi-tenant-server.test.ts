@@ -144,7 +144,7 @@ describe('TACServer multi-tenant mode', () => {
       expect(res.status).toBe(200);
       const twiml = await res.text();
       expect(twiml).toContain(`wss://agents.example.com/ws?accountSid=${A}`);
-      expect(getTAC).toHaveBeenCalledWith(A);
+      expect(getTAC).toHaveBeenCalledWith(A, expect.any(Function));
     });
 
     it("rejects tenant A's request signed with tenant B's token", async () => {
@@ -628,6 +628,54 @@ describe('TACServer multi-tenant mode', () => {
       await server.stop();
       server = undefined;
       await cache.shutdown();
+    });
+
+    async function startWithCache(): Promise<{ configured: string[]; stop: () => Promise<void> }> {
+      const configured: string[] = [];
+      const cache = createTACInstanceCache({
+        getTACConfigurationForAccountSid: accountSid =>
+          accountSid === A ? { config: tenantConfig(accountSid) } : undefined,
+        configureTACInstance: (tac, accountSid) => {
+          configured.push(accountSid);
+          tac.registerChannel(new VoiceChannel(tac));
+        },
+      });
+      server = new TACServer({ getTAC: cache.getTAC, port });
+      await server.start();
+      return {
+        configured,
+        stop: async () => {
+          await server!.stop();
+          server = undefined;
+          await cache.shutdown();
+        },
+      };
+    }
+
+    it('builds no TAC for a forged request', async () => {
+      const { configured, stop } = await startWithCache();
+      const forged = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
+      expect(forged.status).toBe(403);
+      expect(configured).toEqual([]);
+
+      const signed = await postForm('/twiml', { AccountSid: A, CallSid: 'CA2' }, token(A));
+      expect(signed.status).toBe(200);
+      expect(configured).toEqual([A]);
+      await stop();
+    });
+
+    it('builds no TAC for a forged WebSocket upgrade', async () => {
+      const { configured, stop } = await startWithCache();
+      const signature = twilio.getExpectedTwilioSignature(token(B), `wss://localhost:${port}/ws`, {
+        accountSid: A,
+      });
+      const ws = new WebSocket(`ws://localhost:${port}/ws?accountSid=${A}`, {
+        headers: { 'x-twilio-signature': signature },
+      });
+      const code = await new Promise<number>(resolve => ws.on('close', resolve));
+      expect(code).toBe(1008);
+      expect(configured).toEqual([]);
+      await stop();
     });
   });
 });

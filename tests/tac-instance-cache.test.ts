@@ -172,6 +172,61 @@ describe('createTACInstanceCache', () => {
       expect(create).toHaveBeenCalledTimes(1);
     });
 
+    describe('a request that starts as the shared lookup ends', () => {
+      // Each resolver call waits on its own gate. The second request starts
+      // `hops` microtasks after the first lookup ends, so some land between
+      // the lookup ending and its build starting.
+      function gatedLookups(gates: Array<Promise<void>>): void {
+        let calls = 0;
+        resolver.mockImplementation(async (accountSid: string) => {
+          await gates[calls++];
+          return { config: tenantConfig(accountSid), context: tenants.get(accountSid)! };
+        });
+      }
+
+      async function startAfter(gate: Promise<void>, hops: number): Promise<void> {
+        await gate;
+        for (let i = 0; i < hops; i++) await Promise.resolve();
+      }
+
+      it('joins the build', async () => {
+        for (let hops = 0; hops < 10; hops++) {
+          let open!: () => void;
+          const gate = new Promise<void>(resolve => (open = resolve));
+          gatedLookups([gate, Promise.resolve()]);
+          configure.mockClear();
+          const tenantsCache = makeCache();
+          const first = tenantsCache.getTAC(A);
+          const second = startAfter(gate, hops).then(() => tenantsCache.getTAC(A));
+          open();
+          expect(await second).toBe(await first);
+          expect(configure).toHaveBeenCalledTimes(1);
+          await tenantsCache.shutdown();
+        }
+      });
+
+      it('reuses the TAC its build made', async () => {
+        for (let hops = 0; hops < 10; hops++) {
+          let openFirst!: () => void;
+          let openSecond!: () => void;
+          const firstGate = new Promise<void>(resolve => (openFirst = resolve));
+          const secondGate = new Promise<void>(resolve => (openSecond = resolve));
+          gatedLookups([firstGate, secondGate]);
+          configure.mockClear();
+          const tenantsCache = makeCache();
+          const first = tenantsCache.getTAC(A);
+          const second = startAfter(firstGate, hops).then(() => tenantsCache.getTAC(A));
+          openFirst();
+          const built = await first;
+          openSecond();
+          expect(await second).toBe(built);
+          expect(configure).toHaveBeenCalledTimes(1);
+          expect(tenantsCache.size).toBe(1);
+          await tenantsCache.shutdown();
+        }
+      });
+    });
+
     it('keeps tenants apart', async () => {
       const tenantsCache = makeCache();
       const a = await tenantsCache.getTAC(A);
@@ -179,6 +234,67 @@ describe('createTACInstanceCache', () => {
       expect(a).not.toBe(b);
       expect(b!.getConfig().authToken).toBe(`token-${B}`);
       expect(tenantsCache.size).toBe(2);
+    });
+  });
+
+  describe('signature check', () => {
+    it("checks the tenant's auth token before building", async () => {
+      const verify = vi.fn(() => true);
+      expect(await makeCache().getTAC(A, verify)).toBeInstanceOf(TAC);
+      expect(verify).toHaveBeenCalledWith(`token-${A}`);
+      expect(configure).toHaveBeenCalledTimes(1);
+    });
+
+    it('builds nothing for a rejected request', async () => {
+      const tenantsCache = makeCache();
+      expect(await tenantsCache.getTAC(A, () => false)).toBeUndefined();
+      expect(configure).not.toHaveBeenCalled();
+      expect(tenantsCache.size).toBe(0);
+      // Not remembered as unknown: a signed request still gets the TAC.
+      expect(await tenantsCache.getTAC(A, () => true)).toBeInstanceOf(TAC);
+      expect(resolver).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not let a forged request fail a real one sharing the lookup', async () => {
+      const tenantsCache = makeCache();
+      const [forged, real] = await Promise.all([
+        tenantsCache.getTAC(A, () => false),
+        tenantsCache.getTAC(A, () => true),
+      ]);
+      expect(forged).toBeUndefined();
+      expect(real).toBeInstanceOf(TAC);
+      expect(resolver).toHaveBeenCalledTimes(1);
+      expect(configure).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not back off after a failed lookup for a checked request', async () => {
+      resolver.mockRejectedValueOnce(new Error('throttled'));
+      const tenantsCache = makeCache();
+      await expect(tenantsCache.getTAC(A, () => false)).rejects.toThrow('throttled');
+      expect(await tenantsCache.getTAC(A, () => true)).toBeInstanceOf(TAC);
+    });
+
+    it('backs off after a failed lookup a trusted call shares', async () => {
+      resolver.mockRejectedValueOnce(new Error('down'));
+      const tenantsCache = makeCache();
+      const checked = tenantsCache.getTAC(A, () => true);
+      const trusted = tenantsCache.getTAC(A);
+      await expect(checked).rejects.toThrow('down');
+      await expect(trusted).rejects.toThrow('down');
+      await expect(tenantsCache.getTAC(A, () => true)).rejects.toThrow(/backing off/i);
+    });
+
+    it('checks requests that arrive during the build', async () => {
+      let finish!: () => void;
+      configure.mockImplementationOnce(() => new Promise<void>(resolve => (finish = resolve)));
+      const tenantsCache = makeCache();
+      const real = tenantsCache.getTAC(A, () => true);
+      await vi.waitFor(() => expect(configure).toHaveBeenCalledTimes(1));
+
+      expect(await tenantsCache.getTAC(A, () => false)).toBeUndefined();
+      finish();
+      expect(await real).toBeInstanceOf(TAC);
+      expect(resolver).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -494,6 +610,24 @@ describe('createTACInstanceCache', () => {
   });
 
   describe('invalidate', () => {
+    it('makes requests sharing an invalidated lookup share one build', async () => {
+      let open!: () => void;
+      const gate = new Promise<void>(resolve => (open = resolve));
+      resolver.mockImplementation(async (accountSid: string) => {
+        await gate;
+        return { config: tenantConfig(accountSid), context: tenants.get(accountSid)! };
+      });
+      const tenantsCache = makeCache();
+      const waiters = [tenantsCache.getTAC(A), tenantsCache.getTAC(A), tenantsCache.getTAC(A)];
+      tenantsCache.invalidate(A);
+      open();
+      const [first, second, third] = await Promise.all(waiters);
+      expect(second).toBe(first);
+      expect(third).toBe(first);
+      expect(configure).toHaveBeenCalledTimes(1);
+      expect(tenantsCache.size).toBe(0);
+    });
+
     it('makes the next request build a fresh TAC with the new config', async () => {
       const tenantsCache = makeCache();
       const old = await tenantsCache.getTAC(A);

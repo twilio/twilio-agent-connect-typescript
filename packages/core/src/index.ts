@@ -23,6 +23,7 @@ export type {
   TACInstanceCacheOptions,
   TACInstanceCacheWarmResult,
   TACConfigurationResult,
+  SignatureCheck,
 } from './lib/tac-instance-cache';
 
 // Logger
