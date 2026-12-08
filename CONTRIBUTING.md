@@ -9,6 +9,7 @@ We'd love for you to contribute to our source code and to make `twilio-agent-con
 - [Documentation Fixes](#want-a-doc-fix)
 - [Submission Guidelines](#submission-guidelines)
 - [Coding Rules](#coding-rules)
+- [Security](#security)
 
 ## Code of Conduct
 
@@ -107,5 +108,43 @@ To ensure consistency throughout the source code, keep these rules in mind as yo
 - **ESM Only** - This project uses ES modules exclusively. No CommonJS.
 - **Naming** - PascalCase for classes, camelCase for functions and variables.
 - **Validation** - Use [Zod](https://zod.dev/) for runtime validation and type inference.
+
+## Security
+
+### Secure Coding Practice
+
+Contributions follow the [OWASP Secure Coding Practices Quick Reference Guide](https://owasp.org/www-project-secure-coding-practices-quick-reference-guide/), plus these project rules:
+
+- **Validate inbound Twilio requests** - `TACServer` (`packages/server/src/lib/server.ts`) checks the `X-Twilio-Signature` of every route it registers (conversation webhook, TwiML, ConversationRelay action, call status/AMD/recording callbacks, Conversation Intelligence webhook) and of the voice WebSocket handshake, against the configured Auth Token. Validation is always on and fails closed: an HTTP request with a missing or invalid signature gets a 403, a JSON body is accepted only when it is signed through a `bodySHA256` query parameter, and a WebSocket with a missing or invalid signature is closed with code 1008 before any message is handled. Give any new inbound route in `TACServer` the same `validateSignature` preHandler. Routes an app adds on `server.fastify` are not validated by TAC.
+- **Keep content and credentials out of logs** - Never log message bodies, transcripts, memory queries or results, tool arguments or results, DTMF digits, credentials or `Authorization` headers, or unmasked phone numbers and emails. Log through a logger from `createLogger()` (`packages/core/src/lib/logger.ts`), or the app logger TAC wraps the same way, which scrubs phone and email patterns as a safety net; mask any address you do need with `maskPhone`, `maskEmail` or `maskAddress`, and TwiML with `redactTwimlParameters` (`packages/core/src/util/log-redaction.ts`). Log a caught HTTP error with `errorLogFields()`, which keeps its message, code and status and drops the request config.
+- **Credentials come from configuration** - Twilio credentials come only through `TACConfig` or `TACConfig.fromEnv()`. The Media Streams OpenAI providers take the OpenAI API key from `openaiApiKey` in their provider config, or the `OPENAI_API_KEY` environment variable. Never put real credentials in code, examples, tests or fixtures: use obvious placeholders such as `SK123` or `test_token_123`, and keep `.env` files out of commits. Secret scanning with push protection is enabled on this repository.
+- **Call fixed hosts** - The API clients start every request at a fixed `https://` Twilio host (`https://<product>.twilio.com`, or `https://<product>.<region>.twilio.com` with a `region` validated as a DNS label), and the Media Streams providers connect to fixed `wss://api.openai.com` endpoints. Usage analytics go to Segment unless `TAC_ANALYTICS_DISABLED=true`. These are fixed starting points, not an enforced allow-list: `BaseClient` follows up to five redirects to any host, and only re-sends the `Authorization` header to the same origin. Never build a host from webhook, message or tool input.
+- **Validate input at the boundary** - Parse external input (API responses, WebSocket messages, new webhook fields) with a Zod schema from `packages/core/src/types`, as the API clients and the ConversationRelay WebSocket handler do, rather than casting it. In new code, URL-encode (`encodeURIComponent`) or validate an ID before putting it in a URL path.
+- **Locked and pinned dependencies** - Dependencies are locked in `package-lock.json`, and CI installs with `npm ci`, so commit the lock file with any dependency change. Dependabot opens weekly update PRs for npm (the root and each example) and GitHub Actions, and security updates are applied promptly. GitHub Actions are pinned to full commit SHAs with the version in a comment; pin new ones the same way.
+- **Reviewed changes only** - `main` takes changes only through pull requests, with a code owner's approval (new pushes dismiss earlier approvals) and the required `All Checks Passed` status check. Force pushes to and deletion of `main` are blocked.
+
+### Security Tests
+
+These tests run in CI with the rest of `npm test`:
+
+- **Signature validation**
+  - `tests/server.test.ts` - `TACServer Webhook Validation` (invalid and valid signatures; the `/twiml` and ConversationRelay action routes; a JSON body checked with `validateRequestWithBody` through `bodySHA256`, and rejected without it; form bodies checked as signed parameters; the URL rebuilt behind proxies; routes added on `server.fastify` left alone) and `TACServer WebSocket signature validation` (a missing or invalid signature, or a missing host, is rejected).
+  - `tests/server-unsigned-requests.test.ts` - `TACServer rejects unsigned requests` (the call status, AMD and recording callbacks and the Conversation Intelligence webhook return 403).
+  - `tests/voice-channel.test.ts` - `handleConversationRelayCallback()` › `returns 403 on AccountSid mismatch without cleaning up`.
+- **Log hygiene and redaction**
+  - `tests/logging.test.ts` - `logging hygiene` (Recall queries and message text aren't logged; addresses are masked in channel logs, app-supplied loggers and Fastify request logs).
+  - `tests/pii.test.ts` - `PII masking` (the mask helpers, `redactTwimlParameters`, `scrubPii`/`scrubObject`, the Pino hook, and masked addresses in channel log output).
+  - `tests/media-streams-shared.test.ts`, `tests/openai-realtime-provider.test.ts` and `tests/gpt-live-provider.test.ts` - the `logs only the type of a ... parse error, which quotes its input` tests (tool arguments and frames aren't logged).
+- **Credentials not logged or leaked**
+  - `tests/handoff.test.ts` - `handoff failure logging` (a failed Studio request logs only its message, code and status).
+  - `tests/twilio-request-error-logging.test.ts` - `Twilio REST request failures are logged without request config`.
+  - `tests/base-client.test.ts` - `redirect handling` (the `Authorization` header isn't forwarded on a cross-origin redirect).
+  - `tests/twilio-setup-error-serializer.test.ts` - the setup wizard's error serializer drops the request config that carries the `Authorization` header.
+- **Outbound hosts**
+  - `tests/twilio-setup-url-validation.test.ts` - `validateOperationStatusUrl` (the setup wizard follows only `https://` operation URLs on its allow-listed Twilio hosts, and rejects lookalike hosts, other ports and path traversal).
+  - `tests/config.test.ts` - `TACConfig` › `constructor` › `should reject invalid region values`.
+- **Inbound sender allow-list** - `tests/voice-channel.test.ts` (`dialed-number allowlist`), and the `drops an inbound message addressed to an unconfigured ...` tests in `tests/sms-channel.test.ts`, `tests/rcs-channel.test.ts` and `tests/whatsapp-channel.test.ts`.
+
+New security-relevant behaviour comes with a test listed here.
 
 [github]: https://github.com/twilio/twilio-agent-connect-typescript
