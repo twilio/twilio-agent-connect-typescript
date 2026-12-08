@@ -1,91 +1,118 @@
 import {
-  OperatorResultEvent,
-  OperatorResultEventSchema,
+  OperatorResultEventEnvelope,
+  OperatorResultEventEnvelopeSchema,
   OperatorResult,
+  OperatorResultSchema,
   OperatorProcessingResult,
   ConversationIntelligenceConfig,
 } from '../types/index';
 import { MemoryClient } from '../clients/memory';
+import { errorLogFields } from '../util/error-log-fields';
 import { Logger, createLogger, withScrubbing } from './logger';
 
 /**
- * Extract profile IDs from operator result execution details
+ * Extract the Memory profile IDs a summary should be written to: those of
+ * CUSTOMER participants only. Agents (AGENT, HUMAN_AGENT, AI_AGENT) never get
+ * customer conversation summaries, matching the Python SDK.
  *
  * @param operatorResult - The operator result to extract profile IDs from
- * @returns Array of profile IDs found in participants
+ * @returns De-duplicated profile IDs of the customer participants
  */
 function extractProfileIds(operatorResult: OperatorResult): string[] {
-  const profileIds: string[] = [];
+  const profileIds = new Set<string>();
 
-  if (operatorResult.executionDetails?.participants) {
-    for (const participant of operatorResult.executionDetails.participants) {
-      if (participant.profileId) {
-        profileIds.push(participant.profileId);
-      }
+  for (const participant of operatorResult.executionDetails.participants) {
+    if (participant.type === 'CUSTOMER' && participant.profileId) {
+      profileIds.add(participant.profileId);
     }
   }
 
-  return profileIds;
+  return [...profileIds];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 }
 
 /**
- * Generate content string from operator result
- *
- * @param operatorResult - The operator result to generate content from
- * @returns Content string or undefined if result is empty
+ * Read summaries from a JSON operator result, whose fields are whatever the
+ * operator's `outputSchema` defines. `{ "summaries": ["...", { "summary": "..." }] }`
+ * gives one summary per entry and `{ "summary": "..." }` one summary; any other
+ * non-empty object is stored whole, as its JSON text, for the application to read
+ * back by its own fields.
  */
-function generateContent(operatorResult: OperatorResult): string | undefined {
-  const result = operatorResult.result;
-
-  if (result === null || result === undefined) {
-    return undefined;
+function summariesFromJson(result: Record<string, unknown>): string[] {
+  if (Array.isArray(result.summaries)) {
+    return result.summaries
+      .map(item => nonEmptyString(isRecord(item) ? item.summary : item))
+      .filter((s): s is string => s !== undefined);
   }
 
-  if (typeof result === 'string') {
-    return result.trim() || undefined;
+  const single = nonEmptyString(result.summary);
+  if (single) {
+    return [single];
   }
 
-  // For objects/arrays, stringify them
-  const jsonString = JSON.stringify(result);
-  return jsonString === '{}' || jsonString === '[]' ? undefined : jsonString;
+  return Object.keys(result).length > 0 ? [JSON.stringify(result)] : [];
 }
 
 /**
- * Parse summaries content from JSON result
+ * Extract summary texts from an operator result, according to its `outputFormat`:
  *
- * Expects format: { "summaries": ["summary1", "summary2", ...] }
+ * - `TEXT`: `{ text }`, stored as one summary
+ * - `JSON`: see `summariesFromJson`
+ * - `CLASSIFICATION`: `{ label }`, stored as one summary
+ * - `EXTRACTION`: `{ entities: [{ text, label }] }`, stored as its JSON text
  *
- * @param jsonContent - JSON string to parse
- * @returns Array of summary strings
+ * @param operatorResult - The operator result to read
+ * @returns The summaries to store; empty when the result has no content
  */
-function parseSummariesContent(jsonContent: string): string[] {
-  try {
-    const parsed = JSON.parse(jsonContent) as unknown;
+function extractSummaries(operatorResult: OperatorResult): string[] {
+  let content: string | undefined;
 
-    if (typeof parsed === 'object' && parsed !== null && 'summaries' in parsed) {
-      const summaries = parsed.summaries;
-      if (Array.isArray(summaries)) {
-        return summaries.filter((s): s is string => typeof s === 'string' && s.trim() !== '');
-      }
-    }
-
-    return [];
-  } catch {
-    return [];
+  switch (operatorResult.outputFormat) {
+    case 'TEXT':
+      content = nonEmptyString(operatorResult.result.text);
+      break;
+    case 'JSON':
+      return summariesFromJson(operatorResult.result);
+    case 'CLASSIFICATION':
+      content = nonEmptyString(operatorResult.result.label);
+      break;
+    case 'EXTRACTION':
+      content =
+        operatorResult.result.entities.length > 0
+          ? JSON.stringify(operatorResult.result.entities)
+          : undefined;
+      break;
   }
+
+  return content ? [content] : [];
 }
 
 /**
  * Processor for Conversation Intelligence operator result webhooks
  *
  * Processes operator results from CI and creates conversation summaries in the
- * Memory service based on the operator configuration.
+ * Memory service based on the operator configuration. Configuring the
+ * Intelligence Configuration and summary operator is taken as the intent to
+ * store their summaries in `memoryClient`'s store, so results are written there
+ * without checking which store the conversation uses.
  */
 export class OperatorResultProcessor {
   private readonly memoryClient: MemoryClient;
   private readonly config: ConversationIntelligenceConfig;
   private readonly logger: Logger;
 
+  /**
+   * @param memoryClient - Writes the summaries, to its own store
+   * @param config - The Intelligence Configuration and summary operator to process
+   * @param logger - Optional logger (scrubbed)
+   */
   constructor(memoryClient: MemoryClient, config: ConversationIntelligenceConfig, logger?: Logger) {
     this.memoryClient = memoryClient;
     this.config = config;
@@ -99,8 +126,8 @@ export class OperatorResultProcessor {
    * @returns Processing result indicating success/failure and details
    */
   public async processEvent(payload: unknown): Promise<OperatorProcessingResult> {
-    // Validate the payload
-    const parseResult = OperatorResultEventSchema.safeParse(payload);
+    // Validate the envelope; each operator result is validated on its own, below
+    const parseResult = OperatorResultEventEnvelopeSchema.safeParse(payload);
 
     if (!parseResult.success) {
       this.logger.warn(
@@ -134,41 +161,11 @@ export class OperatorResultProcessor {
       };
     }
 
-    // Check for memory store ID and verify it matches the client's store ID
-    if (!event.memoryStoreId) {
-      this.logger.warn({ conversation_id: event.conversationId }, 'No memory store ID in event');
-      return {
-        success: false,
-        skipped: false,
-        error: 'No memory store ID provided in event',
-        createdCount: 0,
-      };
-    }
-
-    const clientStoreId = this.memoryClient.getStoreId();
-    if (event.memoryStoreId !== clientStoreId) {
-      this.logger.debug(
-        {
-          conversation_id: event.conversationId,
-          event_store_id: event.memoryStoreId,
-          client_store_id: clientStoreId,
-        },
-        'Skipping event from different memory store'
-      );
-      return {
-        success: true,
-        skipped: true,
-        skipReason: `Event from different memory store: ${event.memoryStoreId} (expected ${clientStoreId})`,
-        createdCount: 0,
-      };
-    }
-
     // Process each operator result
     const results: OperatorProcessingResult[] = [];
 
-    for (const operatorResult of event.operatorResults) {
-      const result = await this.processOperatorResult(event, operatorResult);
-      results.push(result);
+    for (const rawResult of event.operatorResults) {
+      results.push(await this.processRawOperatorResult(event, rawResult));
     }
 
     // Aggregate results
@@ -229,10 +226,65 @@ export class OperatorResultProcessor {
   }
 
   /**
+   * Validate one operator result, then process it. A result that does not match the
+   * spec fails only when it comes from the summary operator; any other operator's is
+   * skipped, as a valid one would be.
+   */
+  private async processRawOperatorResult(
+    event: OperatorResultEventEnvelope,
+    rawResult: unknown
+  ): Promise<OperatorProcessingResult> {
+    const parsed = OperatorResultSchema.safeParse(rawResult);
+    if (parsed.success) {
+      return this.processOperatorResult(event, parsed.data);
+    }
+
+    const operatorSid =
+      isRecord(rawResult) &&
+      isRecord(rawResult.operator) &&
+      typeof rawResult.operator.id === 'string'
+        ? rawResult.operator.id
+        : undefined;
+
+    if (operatorSid === undefined || operatorSid !== this.config.summaryOperatorSid) {
+      this.logger.warn(
+        {
+          operator_sid: operatorSid,
+          conversation_id: event.conversationId,
+          validation_errors: parsed.error.issues,
+        },
+        'Skipping invalid operator result'
+      );
+      return {
+        success: true,
+        skipped: true,
+        skipReason: `Invalid operator result from operator ${operatorSid ?? '(unknown)'}`,
+        createdCount: 0,
+      };
+    }
+
+    this.logger.warn(
+      {
+        operator_sid: operatorSid,
+        conversation_id: event.conversationId,
+        validation_errors: parsed.error.issues,
+      },
+      'Invalid summary operator result'
+    );
+    return {
+      success: false,
+      eventType: 'summary',
+      skipped: false,
+      error: `Invalid summary operator result: ${parsed.error.message}`,
+      createdCount: 0,
+    };
+  }
+
+  /**
    * Process an individual operator result
    */
   private async processOperatorResult(
-    event: OperatorResultEvent,
+    event: OperatorResultEventEnvelope,
     operatorResult: OperatorResult
   ): Promise<OperatorProcessingResult> {
     const operatorSid = operatorResult.operator.id;
@@ -256,67 +308,50 @@ export class OperatorResultProcessor {
       };
     }
 
-    // Generate content from operator result
-    const content = generateContent(operatorResult);
+    const summaries = extractSummaries(operatorResult);
 
-    if (!content) {
+    if (summaries.length === 0) {
       this.logger.debug(
-        { operator_sid: operatorSid },
+        { operator_sid: operatorSid, output_format: operatorResult.outputFormat },
         'Skipping operator result with empty content'
       );
       return {
         success: true,
+        eventType: 'summary',
         skipped: true,
         skipReason: 'Operator result has empty content',
         createdCount: 0,
       };
     }
 
-    // Extract profile IDs from execution details
+    // Extract customer profile IDs from execution details
     const profileIds = extractProfileIds(operatorResult);
 
     if (profileIds.length === 0) {
       this.logger.warn(
         { operator_sid: operatorSid, conversation_id: event.conversationId },
-        'No profile IDs found in operator result'
+        'No customer profile IDs found in operator result'
       );
       return {
         success: true,
         skipped: true,
-        skipReason: 'No profile IDs found in operator result execution details',
+        skipReason: 'No customer profile IDs found in operator result execution details',
         createdCount: 0,
       };
     }
 
-    return this.processSummaryEvent(event, operatorResult, content, profileIds);
+    return this.processSummaryEvent(event, operatorResult, summaries, profileIds);
   }
 
   /**
-   * Process a summary operator result
+   * Write a summary operator result's summaries to each customer profile
    */
   private async processSummaryEvent(
-    event: OperatorResultEvent,
+    event: OperatorResultEventEnvelope,
     operatorResult: OperatorResult,
-    content: string,
+    summaries: string[],
     profileIds: string[]
   ): Promise<OperatorProcessingResult> {
-    // Parse summaries from JSON content
-    const summaries = parseSummariesContent(content);
-
-    if (summaries.length === 0) {
-      this.logger.debug(
-        { operator_sid: operatorResult.operator.id },
-        'No summaries found in content'
-      );
-      return {
-        success: true,
-        eventType: 'summary',
-        skipped: true,
-        skipReason: 'No summaries found in operator result content',
-        createdCount: 0,
-      };
-    }
-
     let createdCount = 0;
 
     // Create summaries for each profile
@@ -343,7 +378,7 @@ export class OperatorResultProcessor {
       } catch (error) {
         this.logger.error(
           {
-            err: error,
+            ...errorLogFields(error),
             profile_id: profileId,
             conversation_id: event.conversationId,
           },
