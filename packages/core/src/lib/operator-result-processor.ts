@@ -40,8 +40,9 @@ function nonEmptyString(value: unknown): string | undefined {
 /**
  * Read summaries from a JSON result, whose fields are the operator's `outputSchema`:
  * `{ "summaries": [...] }` (strings or `{ "summary": "..." }` objects) gives one
- * summary per entry and `{ "summary": "..." }` one summary. Any other non-empty
- * object is stored whole, as its JSON text.
+ * summary per entry and `{ "summary": "..." }` one summary; blank entries and a
+ * blank `summary` give none. Any other non-empty object is stored whole, as its
+ * JSON text.
  */
 function summariesFromJson(result: Record<string, unknown>): string[] {
   if (Array.isArray(result.summaries)) {
@@ -50,9 +51,9 @@ function summariesFromJson(result: Record<string, unknown>): string[] {
       .filter((s): s is string => s !== undefined);
   }
 
-  const single = nonEmptyString(result.summary);
-  if (single) {
-    return [single];
+  if (typeof result.summary === 'string') {
+    const single = nonEmptyString(result.summary);
+    return single ? [single] : [];
   }
 
   return Object.keys(result).length > 0 ? [JSON.stringify(result)] : [];
