@@ -50,7 +50,7 @@ export function generateStreamTwiml(
   if (options?.actionMethod) {
     connectAttrs.method = options.actionMethod;
   }
-  const connect = response.connect(connectAttrs as Parameters<typeof response.connect>[0]);
+  const connect = response.connect(connectAttrs);
 
   const streamAttrs: Record<string, unknown> = { url: resolved };
   if (options?.name) {
@@ -62,7 +62,7 @@ export function generateStreamTwiml(
   if (options?.statusCallbackMethod) {
     streamAttrs.statusCallbackMethod = options.statusCallbackMethod;
   }
-  const stream = connect.stream(streamAttrs as Parameters<typeof connect.stream>[0]);
+  const stream = connect.stream(streamAttrs);
 
   // Emit custom parameters as <Parameter> children, skipping null/undefined.
   if (options?.customParameters) {

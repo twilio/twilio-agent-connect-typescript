@@ -277,8 +277,7 @@ export class MemoryClient extends BaseClient {
       );
     }
 
-    const profileId =
-      data && typeof data === 'object' && 'id' in data ? (data as { id: unknown }).id : undefined;
+    const profileId = data && typeof data === 'object' && 'id' in data ? data.id : undefined;
     if (typeof profileId !== 'string') {
       throw new Error(`CreateProfile response missing 'id' field: ${JSON.stringify(data)}`);
     }

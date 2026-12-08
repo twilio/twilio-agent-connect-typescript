@@ -1398,9 +1398,8 @@ export class ConversationRelayProvider extends VoiceProvider {
     if (languages && languages.length > 0) {
       for (const lang of languages) {
         // Filter out undefined values to satisfy exactOptionalPropertyTypes
-        // Type assertion is safe here because we've already validated with Zod
         const filteredLang = filterUnsetValues(lang);
-        relay.language(filteredLang as Parameters<typeof relay.language>[0]);
+        relay.language(filteredLang);
       }
     }
 
