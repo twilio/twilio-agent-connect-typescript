@@ -1,33 +1,32 @@
 import {
-  OperatorResultEventEnvelope,
-  OperatorResultEventEnvelopeSchema,
+  OperatorResultEvent,
+  OperatorResultEventSchema,
   OperatorResult,
-  OperatorResultSchema,
   OperatorProcessingResult,
   ConversationIntelligenceConfig,
 } from '../types/index';
 import { MemoryClient } from '../clients/memory';
-import { errorLogFields } from '../util/error-log-fields';
 import { Logger, createLogger, withScrubbing } from './logger';
 
 /**
- * Extract the Memory profile IDs a summary should be written to: those of
- * CUSTOMER participants only. Agents (AGENT, HUMAN_AGENT, AI_AGENT) never get
- * customer conversation summaries, matching the Python SDK.
+ * Extract the Memory profile IDs a summary is written to: CUSTOMER participants'
+ * only, so agents never get customer conversation summaries.
  *
  * @param operatorResult - The operator result to extract profile IDs from
- * @returns De-duplicated profile IDs of the customer participants
+ * @returns Profile IDs of the customer participants
  */
 function extractProfileIds(operatorResult: OperatorResult): string[] {
-  const profileIds = new Set<string>();
+  const profileIds: string[] = [];
 
-  for (const participant of operatorResult.executionDetails.participants) {
-    if (participant.type === 'CUSTOMER' && participant.profileId) {
-      profileIds.add(participant.profileId);
+  if (operatorResult.executionDetails?.participants) {
+    for (const participant of operatorResult.executionDetails.participants) {
+      if (participant.type === 'CUSTOMER' && participant.profileId) {
+        profileIds.push(participant.profileId);
+      }
     }
   }
 
-  return [...profileIds];
+  return profileIds;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -39,11 +38,10 @@ function nonEmptyString(value: unknown): string | undefined {
 }
 
 /**
- * Read summaries from a JSON operator result, whose fields are whatever the
- * operator's `outputSchema` defines. `{ "summaries": ["...", { "summary": "..." }] }`
- * gives one summary per entry and `{ "summary": "..." }` one summary; any other
- * non-empty object is stored whole, as its JSON text, for the application to read
- * back by its own fields.
+ * Read summaries from a JSON result, whose fields are the operator's `outputSchema`:
+ * `{ "summaries": [...] }` (strings or `{ "summary": "..." }` objects) gives one
+ * summary per entry and `{ "summary": "..." }` one summary. Any other non-empty
+ * object is stored whole, as its JSON text.
  */
 function summariesFromJson(result: Record<string, unknown>): string[] {
   if (Array.isArray(result.summaries)) {
@@ -61,32 +59,37 @@ function summariesFromJson(result: Record<string, unknown>): string[] {
 }
 
 /**
- * Extract summary texts from an operator result, according to its `outputFormat`:
+ * Extract the summaries to store from an operator result. `result` takes the
+ * shape its `outputFormat` gives it in the Intelligence v3 API:
  *
  * - `TEXT`: `{ text }`, stored as one summary
- * - `JSON`: see `summariesFromJson`
+ * - `JSON`: an object following the operator's `outputSchema` (see `summariesFromJson`)
  * - `CLASSIFICATION`: `{ label }`, stored as one summary
- * - `EXTRACTION`: `{ entities: [{ text, label }] }`, stored as its JSON text
+ * - `EXTRACTION`: `{ entities: [{ text, label }] }`, stored as the entities' JSON text
  *
  * @param operatorResult - The operator result to read
  * @returns The summaries to store; empty when the result has no content
  */
 function extractSummaries(operatorResult: OperatorResult): string[] {
-  let content: string | undefined;
+  const { result } = operatorResult;
+  if (!isRecord(result)) {
+    return [];
+  }
 
+  let content: string | undefined;
   switch (operatorResult.outputFormat) {
     case 'TEXT':
-      content = nonEmptyString(operatorResult.result.text);
+      content = nonEmptyString(result.text);
       break;
     case 'JSON':
-      return summariesFromJson(operatorResult.result);
+      return summariesFromJson(result);
     case 'CLASSIFICATION':
-      content = nonEmptyString(operatorResult.result.label);
+      content = nonEmptyString(result.label);
       break;
     case 'EXTRACTION':
       content =
-        operatorResult.result.entities.length > 0
-          ? JSON.stringify(operatorResult.result.entities)
+        Array.isArray(result.entities) && result.entities.length > 0
+          ? JSON.stringify(result.entities)
           : undefined;
       break;
   }
@@ -98,21 +101,13 @@ function extractSummaries(operatorResult: OperatorResult): string[] {
  * Processor for Conversation Intelligence operator result webhooks
  *
  * Processes operator results from CI and creates conversation summaries in the
- * Memory service based on the operator configuration. Configuring the
- * Intelligence Configuration and summary operator is taken as the intent to
- * store their summaries in `memoryClient`'s store, so results are written there
- * without checking which store the conversation uses.
+ * Memory service based on the operator configuration.
  */
 export class OperatorResultProcessor {
   private readonly memoryClient: MemoryClient;
   private readonly config: ConversationIntelligenceConfig;
   private readonly logger: Logger;
 
-  /**
-   * @param memoryClient - Writes the summaries, to its own store
-   * @param config - The Intelligence Configuration and summary operator to process
-   * @param logger - Optional logger (scrubbed)
-   */
   constructor(memoryClient: MemoryClient, config: ConversationIntelligenceConfig, logger?: Logger) {
     this.memoryClient = memoryClient;
     this.config = config;
@@ -126,8 +121,8 @@ export class OperatorResultProcessor {
    * @returns Processing result indicating success/failure and details
    */
   public async processEvent(payload: unknown): Promise<OperatorProcessingResult> {
-    // Validate the envelope; each operator result is validated on its own, below
-    const parseResult = OperatorResultEventEnvelopeSchema.safeParse(payload);
+    // Validate the payload
+    const parseResult = OperatorResultEventSchema.safeParse(payload);
 
     if (!parseResult.success) {
       this.logger.warn(
@@ -161,11 +156,13 @@ export class OperatorResultProcessor {
       };
     }
 
-    // Process each operator result
+    // Process each operator result. Rule Execution webhooks carry no memory store ID,
+    // so summaries are written to the Memory client's own store.
     const results: OperatorProcessingResult[] = [];
 
-    for (const rawResult of event.operatorResults) {
-      results.push(await this.processRawOperatorResult(event, rawResult));
+    for (const operatorResult of event.operatorResults) {
+      const result = await this.processOperatorResult(event, operatorResult);
+      results.push(result);
     }
 
     // Aggregate results
@@ -226,65 +223,10 @@ export class OperatorResultProcessor {
   }
 
   /**
-   * Validate one operator result, then process it. A result that does not match the
-   * spec fails only when it comes from the summary operator; any other operator's is
-   * skipped, as a valid one would be.
-   */
-  private async processRawOperatorResult(
-    event: OperatorResultEventEnvelope,
-    rawResult: unknown
-  ): Promise<OperatorProcessingResult> {
-    const parsed = OperatorResultSchema.safeParse(rawResult);
-    if (parsed.success) {
-      return this.processOperatorResult(event, parsed.data);
-    }
-
-    const operatorSid =
-      isRecord(rawResult) &&
-      isRecord(rawResult.operator) &&
-      typeof rawResult.operator.id === 'string'
-        ? rawResult.operator.id
-        : undefined;
-
-    if (operatorSid === undefined || operatorSid !== this.config.summaryOperatorSid) {
-      this.logger.warn(
-        {
-          operator_sid: operatorSid,
-          conversation_id: event.conversationId,
-          validation_errors: parsed.error.issues,
-        },
-        'Skipping invalid operator result'
-      );
-      return {
-        success: true,
-        skipped: true,
-        skipReason: `Invalid operator result from operator ${operatorSid ?? '(unknown)'}`,
-        createdCount: 0,
-      };
-    }
-
-    this.logger.warn(
-      {
-        operator_sid: operatorSid,
-        conversation_id: event.conversationId,
-        validation_errors: parsed.error.issues,
-      },
-      'Invalid summary operator result'
-    );
-    return {
-      success: false,
-      eventType: 'summary',
-      skipped: false,
-      error: `Invalid summary operator result: ${parsed.error.message}`,
-      createdCount: 0,
-    };
-  }
-
-  /**
    * Process an individual operator result
    */
   private async processOperatorResult(
-    event: OperatorResultEventEnvelope,
+    event: OperatorResultEvent,
     operatorResult: OperatorResult
   ): Promise<OperatorProcessingResult> {
     const operatorSid = operatorResult.operator.id;
@@ -324,18 +266,18 @@ export class OperatorResultProcessor {
       };
     }
 
-    // Extract customer profile IDs from execution details
+    // Extract profile IDs from execution details
     const profileIds = extractProfileIds(operatorResult);
 
     if (profileIds.length === 0) {
       this.logger.warn(
         { operator_sid: operatorSid, conversation_id: event.conversationId },
-        'No customer profile IDs found in operator result'
+        'No profile IDs found in operator result'
       );
       return {
         success: true,
         skipped: true,
-        skipReason: 'No customer profile IDs found in operator result execution details',
+        skipReason: 'No profile IDs found in operator result execution details',
         createdCount: 0,
       };
     }
@@ -344,10 +286,10 @@ export class OperatorResultProcessor {
   }
 
   /**
-   * Write a summary operator result's summaries to each customer profile
+   * Process a summary operator result
    */
   private async processSummaryEvent(
-    event: OperatorResultEventEnvelope,
+    event: OperatorResultEvent,
     operatorResult: OperatorResult,
     summaries: string[],
     profileIds: string[]
@@ -378,7 +320,7 @@ export class OperatorResultProcessor {
       } catch (error) {
         this.logger.error(
           {
-            ...errorLogFields(error),
+            err: error,
             profile_id: profileId,
             conversation_id: event.conversationId,
           },

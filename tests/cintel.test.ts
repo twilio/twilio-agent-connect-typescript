@@ -9,150 +9,99 @@ import {
 } from '../packages/core/src/types/cintel';
 import MockAdapter from 'axios-mock-adapter';
 
-const STORE_ID = 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg';
-const CONVERSATION_ID = 'conv_conversation_123';
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Json = Record<string, any>;
-
 /**
- * One operator result as a Rule Execution webhook carries it: every field the
- * Intelligence v3 OpenAPI spec requires, plus what live payloads send beyond it
- * (`operator.displayName`, an agent with `profileId: null`, `resolvedContext.memory: null`).
+ * Create a mock Response object with proper clone() support
  */
-function operatorResult(overrides: Json = {}): Json {
+function createMockResponse(
+  data: unknown,
+  options: { ok: boolean; status?: number; statusText?: string }
+) {
+  const body = JSON.stringify(data);
   return {
-    id: 'intelligence_operatorresult_123',
-    operator: { id: 'LY_SUM_789', displayName: 'Summary', version: 6, parameters: {} },
-    outputFormat: 'TEXT',
-    result: { text: 'The customer asked to change their flight to Friday.' },
-    dateCreated: '2026-12-04T10:05:00.123456789Z',
-    referenceIds: ['CA123'],
-    executionDetails: {
-      trigger: { on: 'CONVERSATION_END', timestamp: '2026-12-04T10:04:59Z' },
-      communications: { first: 'conv_communication_1', last: 'conv_communication_9' },
-      channels: ['SMS', 'VOICE'],
-      participants: [
-        { id: 'conv_participant_1', profileId: 'profile_123', type: 'CUSTOMER' },
-        { id: 'conv_participant_2', profileId: null, type: 'AGENT' },
-      ],
-      resolvedContext: { memory: null, knowledge: null },
+    ok: options.ok,
+    status: options.status ?? (options.ok ? 200 : 500),
+    statusText: options.statusText ?? (options.ok ? 'OK' : 'Error'),
+    json: async () => data,
+    text: async () => body,
+    clone: function () {
+      return this;
     },
-    metadata: {
-      system: {
-        resolvedModel: 'gpt-6-luna',
-        latencyMs: 1842,
-        inputCharacters: 3830,
-        outputCharacters: 229,
-        inputTruncated: false,
-      },
-    },
-    ...overrides,
-  };
-}
-
-/** `operatorResult()` with some `executionDetails` fields replaced */
-function withExecutionDetails(details: Json, overrides: Json = {}): Json {
-  const base = operatorResult(overrides);
-  return { ...base, executionDetails: { ...base.executionDetails, ...details } };
-}
-
-/** A Rule Execution webhook payload */
-function ruleExecutionEvent(results: Json[] = [operatorResult()], overrides: Json = {}): Json {
-  return {
-    accountId: 'AC123',
-    conversationId: CONVERSATION_ID,
-    intelligenceConfiguration: {
-      id: 'LY_CONFIG_123',
-      displayName: 'tac-test',
-      version: 3,
-      ruleId: 'intelligence_configurationrule_123',
-    },
-    operatorResults: results,
-    ...overrides,
   };
 }
 
 describe('Conversation Intelligence Types', () => {
   describe('OperatorResultEventSchema', () => {
-    it('accepts a Rule Execution webhook payload', () => {
-      const result = OperatorResultEventSchema.safeParse(ruleExecutionEvent());
+    it('should validate a valid operator result event', () => {
+      const validEvent = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
+        intelligenceConfiguration: {
+          id: 'LY123',
+          friendlyName: 'Test Config',
+        },
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'LY456',
+              name: 'Observation Operator',
+            },
+            outputFormat: 'JSON',
+            result: { observations: ['User prefers email communication'] },
+            dateCreated: '2024-01-15T10:00:00Z',
+            referenceIds: ['ref_1'],
+            executionDetails: {
+              participants: [
+                {
+                  type: 'CUSTOMER',
+                  profileId: 'profile_123',
+                },
+              ],
+            },
+          },
+        ],
+      };
+
+      const result = OperatorResultEventSchema.safeParse(validEvent);
       expect(result.success).toBe(true);
     });
 
-    it('accepts each spec result format', () => {
-      const event = ruleExecutionEvent([
-        operatorResult({ outputFormat: 'TEXT', result: { text: 'summary' } }),
-        operatorResult({ outputFormat: 'JSON', result: { anyField: ['any', 'value'] } }),
-        operatorResult({ outputFormat: 'CLASSIFICATION', result: { label: 'billing' } }),
-        operatorResult({
-          outputFormat: 'EXTRACTION',
-          result: { entities: [{ text: 'Friday', label: 'date' }] },
-        }),
-      ]);
+    it('should reject invalid operator result event', () => {
+      const invalidEvent = {
+        accountId: 'AC123',
+        // Missing required fields
+      };
 
-      expect(OperatorResultEventSchema.safeParse(event).success).toBe(true);
+      const result = OperatorResultEventSchema.safeParse(invalidEvent);
+      expect(result.success).toBe(false);
     });
 
-    it('accepts a resolved memory and knowledge context', () => {
-      const event = ruleExecutionEvent([
-        withExecutionDetails({
-          resolvedContext: {
-            memory: { profileId: 'profile_123', memoryStoreId: STORE_ID },
-            knowledge: { sources: [{ baseId: 'know_base_1', sourceId: 'know_source_1' }] },
+    it('should handle optional fields', () => {
+      const minimalEvent = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        intelligenceConfiguration: {
+          id: 'LY123',
+        },
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'LY456',
+            },
+            outputFormat: 'JSON',
+            result: null,
+            dateCreated: '2024-01-15T10:00:00Z',
           },
-        }),
-      ]);
+        ],
+      };
 
-      expect(OperatorResultEventSchema.safeParse(event).success).toBe(true);
-    });
-
-    it('accepts payloads without the webhook-only displayName fields', () => {
-      const event = ruleExecutionEvent(
-        [operatorResult({ operator: { id: 'LY_SUM_789', version: 6, parameters: {} } })],
-        {
-          intelligenceConfiguration: {
-            id: 'LY_CONFIG_123',
-            version: 3,
-            ruleId: 'intelligence_configurationrule_123',
-          },
-        }
-      );
-
-      expect(OperatorResultEventSchema.safeParse(event).success).toBe(true);
-    });
-
-    it('rejects an event missing required fields', () => {
-      expect(OperatorResultEventSchema.safeParse({ accountId: 'AC123' }).success).toBe(false);
-    });
-
-    it.each([
-      ['metadata', { metadata: undefined }],
-      ['referenceIds', { referenceIds: undefined }],
-      ['executionDetails', { executionDetails: undefined }],
-      ['operator.version', { operator: { id: 'LY_SUM_789', parameters: {} } }],
-    ])('rejects a result missing the spec-required %s', (_field, overrides) => {
-      const event = ruleExecutionEvent([operatorResult(overrides)]);
-      expect(OperatorResultEventSchema.safeParse(event).success).toBe(false);
-    });
-
-    it('rejects a participant without an id', () => {
-      const event = ruleExecutionEvent([
-        withExecutionDetails({ participants: [{ profileId: 'profile_123', type: 'CUSTOMER' }] }),
-      ]);
-      expect(OperatorResultEventSchema.safeParse(event).success).toBe(false);
-    });
-
-    it('rejects a result that does not match its outputFormat', () => {
-      const event = ruleExecutionEvent([
-        operatorResult({ outputFormat: 'TEXT', result: { summaries: ['not text'] } }),
-      ]);
-      expect(OperatorResultEventSchema.safeParse(event).success).toBe(false);
-    });
-
-    it('rejects an output format the spec does not define', () => {
-      const event = ruleExecutionEvent([operatorResult({ outputFormat: 'GENERATION' })]);
-      expect(OperatorResultEventSchema.safeParse(event).success).toBe(false);
+      const result = OperatorResultEventSchema.safeParse(minimalEvent);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.operatorResults[0].referenceIds).toEqual([]);
+      }
     });
   });
 
@@ -223,300 +172,460 @@ describe('OperatorResultProcessor', () => {
     apiKey: 'test_api_key',
     apiSecret: 'test_api_token',
     phoneNumber: '+15551234567',
-    memoryStoreId: STORE_ID,
+    memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
     conversationConfigurationId: 'conv_configuration_01kbjqhn79f0fvwfsxqzd5nqhd',
   });
 
+  let memoryClient: MemoryClient;
   let processor: OperatorResultProcessor;
-  let memoryMock: MockAdapter;
+  let mockAdapter: MockAdapter;
 
   const cintelConfig = {
     configurationId: 'LY_CONFIG_123',
     summaryOperatorSid: 'LY_SUM_789',
   };
 
-  const summaryPosts = () => memoryMock.history.post;
-  const postedContents = (index = 0): string[] =>
-    (
-      JSON.parse(summaryPosts()[index]!.data as string) as { summaries: Array<{ content: string }> }
-    ).summaries.map(s => s.content);
-
   beforeEach(() => {
     const config = new TACConfig(getTestConfig());
-    const memoryClient = new MemoryClient(config, STORE_ID);
+    memoryClient = new MemoryClient(config, 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg');
     processor = new OperatorResultProcessor(memoryClient, cintelConfig);
-    memoryMock = new MockAdapter((memoryClient as any).axiosInstance);
-
-    memoryMock.onPost(/\/ConversationSummaries$/).reply(200, { message: 'ok' });
+    mockAdapter = new MockAdapter((memoryClient as any).axiosInstance);
   });
 
   afterEach(() => {
-    memoryMock?.restore();
+    mockAdapter?.restore();
     vi.restoreAllMocks();
   });
 
-  describe('filtering', () => {
-    it('rejects an invalid payload', async () => {
+  describe('processEvent()', () => {
+    it('should reject invalid payload', async () => {
       const result = await processor.processEvent({ invalid: 'payload' });
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('Invalid payload');
     });
 
-    it('skips events from a different CI configuration', async () => {
-      const event = ruleExecutionEvent([operatorResult()], {
-        intelligenceConfiguration: { id: 'DIFFERENT_CONFIG', version: 1, ruleId: 'rule_1' },
-      });
+    it('should skip events from different CI configuration', async () => {
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
+        intelligenceConfiguration: {
+          id: 'DIFFERENT_CONFIG',
+        },
+        operatorResults: [],
+      };
 
       const result = await processor.processEvent(event);
 
-      expect(result).toMatchObject({ success: true, skipped: true });
+      expect(result.success).toBe(true);
+      expect(result.skipped).toBe(true);
       expect(result.skipReason).toContain('different CI configuration');
     });
 
-    it('skips operators other than the configured summary operator', async () => {
-      const event = ruleExecutionEvent([
-        operatorResult({ operator: { id: 'LY_OBS_456', version: 1, parameters: {} } }),
-      ]);
-
-      const result = await processor.processEvent(event);
-
-      expect(result).toMatchObject({ success: true, skipped: true, createdCount: 0 });
-      expect(result.skipReason).toBe('All operator results were skipped');
-      expect(summaryPosts().length).toBe(0);
-    });
-
-    it('skips an empty TEXT result', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([operatorResult({ result: { text: '  ' } })])
-      );
-
-      expect(result).toMatchObject({ success: true, skipped: true, createdCount: 0 });
-    });
-
-    it('skips a result with no customer profile', async () => {
-      const event = ruleExecutionEvent([
-        withExecutionDetails({
-          participants: [
-            { id: 'conv_participant_1', profileId: null, type: 'CUSTOMER' },
-            { id: 'conv_participant_2', profileId: 'profile_agent', type: 'HUMAN_AGENT' },
-          ],
-        }),
-      ]);
-
-      const result = await processor.processEvent(event);
-
-      expect(result).toMatchObject({ success: true, skipped: true, createdCount: 0 });
-      expect(summaryPosts().length).toBe(0);
-    });
-  });
-
-  describe('invalid operator results', () => {
-    const otherOperator = { id: 'LY_OBS_456', version: 1, parameters: {} };
-
-    it.each([
-      [
-        'a refused result with no result body',
-        operatorResult({
-          operator: otherOperator,
-          outputFormat: 'JSON',
-          result: undefined,
-          refusal: 'Refused for safety reasons',
-        }),
-      ],
-      [
-        'an output format the spec does not define',
-        operatorResult({ operator: otherOperator, outputFormat: 'GENERATION' }),
-      ],
-      ['a result without an operator', { id: 'intelligence_operatorresult_456' }],
-      ['a result that is not an object', 'not a result'],
-    ])('still writes the summary alongside %s', async (_case, invalidResult) => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([invalidResult as Json, operatorResult()])
-      );
-
-      expect(result).toMatchObject({ success: true, eventType: 'summary', createdCount: 1 });
-      expect(summaryPosts().length).toBe(1);
-    });
-
-    it('skips an event whose only result is invalid and from another operator', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([operatorResult({ operator: otherOperator, metadata: undefined })])
-      );
-
-      expect(result).toMatchObject({ success: true, skipped: true, createdCount: 0 });
-    });
-
-    it('fails an invalid summary operator result, still writing the valid ones', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([
-          operatorResult({ id: 'result_1', executionDetails: undefined }),
-          operatorResult({ id: 'result_2' }),
-        ])
-      );
-
-      expect(result.success).toBe(false);
-      expect(result.error).toContain('Invalid summary operator result');
-      expect(result.createdCount).toBe(1);
-      expect(summaryPosts().length).toBe(1);
-    });
-  });
-
-  describe('summary content', () => {
-    it('stores a TEXT result as one summary for the customer', async () => {
-      const result = await processor.processEvent(ruleExecutionEvent());
-
-      expect(result).toMatchObject({
-        success: true,
-        skipped: false,
-        eventType: 'summary',
-        createdCount: 1,
-      });
-      expect(summaryPosts().length).toBe(1);
-      expect(summaryPosts()[0]!.url).toContain('/Profiles/profile_123/');
-      const body = JSON.parse(summaryPosts()[0]!.data as string) as Json;
-      expect(body.summaries).toEqual([
-        {
-          content: 'The customer asked to change their flight to Friday.',
-          conversationId: CONVERSATION_ID,
-          occurredAt: '2026-12-04T10:05:00.123456789Z',
-          source: 'conversation-intelligence',
+    it('should skip unconfigured operators', async () => {
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
         },
-      ]);
-    });
-
-    it('writes summaries only to customer profiles', async () => {
-      const event = ruleExecutionEvent([
-        withExecutionDetails({
-          participants: [
-            { id: 'conv_participant_1', profileId: 'profile_123', type: 'CUSTOMER' },
-            { id: 'conv_participant_2', profileId: 'profile_456', type: 'AGENT' },
-            { id: 'conv_participant_3', profileId: 'profile_789', type: 'HUMAN_AGENT' },
-          ],
-        }),
-      ]);
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'UNCONFIGURED_OPERATOR',
+            },
+            outputFormat: 'JSON',
+            result: { observations: ['test'] },
+            dateCreated: '2024-01-15T10:00:00Z',
+            executionDetails: {
+              participants: [{ type: 'CUSTOMER', profileId: 'profile_123' }],
+            },
+          },
+        ],
+      };
 
       const result = await processor.processEvent(event);
 
-      expect(result).toMatchObject({ success: true, createdCount: 1 });
-      expect(summaryPosts().length).toBe(1);
-      expect(summaryPosts()[0]!.url).toContain('/Profiles/profile_123/');
+      expect(result.success).toBe(true);
+      expect(result.skipped).toBe(true);
+      expect(result.skipReason).toBe('All operator results were skipped');
     });
 
-    it('reads JSON summaries given as strings or { summary } objects', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([
-          operatorResult({
+    it('should skip operator results with empty content', async () => {
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
+        },
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'LY_SUM_789',
+            },
             outputFormat: 'JSON',
-            result: { summaries: ['First summary', { summary: 'Second summary' }, ''] },
-          }),
-        ])
-      );
+            result: null,
+            dateCreated: '2024-01-15T10:00:00Z',
+            executionDetails: {
+              participants: [{ type: 'CUSTOMER', profileId: 'profile_123' }],
+            },
+          },
+        ],
+      };
 
-      expect(result).toMatchObject({ success: true, createdCount: 2 });
-      expect(postedContents()).toEqual(['First summary', 'Second summary']);
+      const result = await processor.processEvent(event);
+
+      expect(result.success).toBe(true);
+      expect(result.skipped).toBe(true);
     });
 
-    it('reads a JSON { summary } result', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([
-          operatorResult({ outputFormat: 'JSON', result: { summary: 'One summary' } }),
-        ])
-      );
+    it('should skip operator results with no profile IDs', async () => {
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
+        },
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'LY_SUM_789',
+            },
+            outputFormat: 'JSON',
+            result: { summaries: ['test summary'] },
+            dateCreated: '2024-01-15T10:00:00Z',
+            executionDetails: {
+              participants: [{ type: 'CUSTOMER' }], // No profileId
+            },
+          },
+        ],
+      };
 
-      expect(result).toMatchObject({ success: true, createdCount: 1 });
-      expect(postedContents()).toEqual(['One summary']);
+      const result = await processor.processEvent(event);
+
+      expect(result.success).toBe(true);
+      expect(result.skipped).toBe(true);
     });
 
-    it('stores a JSON result with custom fields whole, as its JSON text', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([
-          operatorResult({ outputFormat: 'JSON', result: { topic: 'refund', urgent: true } }),
-        ])
-      );
+    it('should skip observation operator results (auto-creation removed)', async () => {
+      mockAdapter.onPost(/\/Observations$/).reply(200, {
+        message: 'Observations created',
+      });
 
-      expect(result).toMatchObject({ success: true, createdCount: 1 });
-      expect(postedContents()).toEqual(['{"topic":"refund","urgent":true}']);
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
+        },
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'LY_OBS_456',
+            },
+            outputFormat: 'JSON',
+            result: { observations: ['User prefers email', 'User is a premium customer'] },
+            dateCreated: '2024-01-15T10:00:00Z',
+            executionDetails: {
+              participants: [{ type: 'CUSTOMER', profileId: 'profile_123' }],
+            },
+          },
+        ],
+      };
+
+      const result = await processor.processEvent(event);
+
+      expect(result.success).toBe(true);
+      expect(result.skipped).toBe(true);
+      expect(result.createdCount).toBe(0);
+      expect(mockAdapter.history.post.length).toBe(0);
     });
 
-    it('skips an empty JSON result', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([operatorResult({ outputFormat: 'JSON', result: {} })])
-      );
+    it('should process summary operator results successfully', async () => {
+      mockAdapter.onPost(/\/ConversationSummaries$/).reply(200, {
+        message: 'Summaries created successfully',
+      });
 
-      expect(result).toMatchObject({ success: true, skipped: true, createdCount: 0 });
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
+        },
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'LY_SUM_789',
+            },
+            outputFormat: 'JSON',
+            result: { summaries: ['Customer requested a refund for order #12345'] },
+            dateCreated: '2024-01-15T10:00:00Z',
+            executionDetails: {
+              participants: [{ type: 'CUSTOMER', profileId: 'profile_123' }],
+            },
+          },
+        ],
+      };
+
+      const result = await processor.processEvent(event);
+
+      expect(result.success).toBe(true);
+      expect(result.skipped).toBe(false);
+      expect(result.eventType).toBe('summary');
+      expect(result.createdCount).toBe(1);
     });
 
-    it('reads a CLASSIFICATION label', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([
-          operatorResult({ outputFormat: 'CLASSIFICATION', result: { label: 'billing' } }),
-        ])
-      );
+    it('should handle API errors gracefully', async () => {
+      mockAdapter.onPost(/\/ConversationSummaries$/).reply(500, {
+        error: 'Internal Server Error',
+      });
 
-      expect(result).toMatchObject({ success: true, createdCount: 1 });
-      expect(postedContents()).toEqual(['billing']);
-    });
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
+        },
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'LY_SUM_789',
+            },
+            outputFormat: 'JSON',
+            result: { summaries: ['test summary'] },
+            dateCreated: '2024-01-15T10:00:00Z',
+            executionDetails: {
+              participants: [{ type: 'CUSTOMER', profileId: 'profile_123' }],
+            },
+          },
+        ],
+      };
 
-    it('stores EXTRACTION entities as their JSON text', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([
-          operatorResult({
-            outputFormat: 'EXTRACTION',
-            result: { entities: [{ text: 'Friday', label: 'date' }] },
-          }),
-        ])
-      );
-
-      expect(result).toMatchObject({ success: true, createdCount: 1 });
-      expect(postedContents()).toEqual(['[{"text":"Friday","label":"date"}]']);
-    });
-
-    it('reports a Memory API error', async () => {
-      memoryMock.reset();
-      memoryMock.onPost(/\/ConversationSummaries$/).reply(500, { error: 'Internal Server Error' });
-
-      const result = await processor.processEvent(ruleExecutionEvent());
+      const result = await processor.processEvent(event);
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('Failed to create summaries');
     });
-  });
 
-  describe('memory store', () => {
-    it("writes to the client's store", async () => {
-      await processor.processEvent(ruleExecutionEvent());
+    it('should write summaries only to customer profiles', async () => {
+      mockAdapter.onPost(/\/ConversationSummaries$/).reply(200, {
+        message: 'Summaries created',
+      });
 
-      expect(summaryPosts().map(r => r.url)).toEqual([
-        `/v1/Stores/${STORE_ID}/Profiles/profile_123/ConversationSummaries`,
-      ]);
-    });
-
-    it("writes to the client's store even when CI resolved memory from another", async () => {
-      const event = ruleExecutionEvent([
-        withExecutionDetails({
-          resolvedContext: {
-            memory: { profileId: 'profile_123', memoryStoreId: 'mem_store_other' },
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
+        },
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'LY_SUM_789',
+            },
+            outputFormat: 'JSON',
+            result: { summaries: ['Customer requested a refund'] },
+            dateCreated: '2024-01-15T10:00:00Z',
+            executionDetails: {
+              participants: [
+                { type: 'CUSTOMER', profileId: 'profile_123' },
+                { type: 'CUSTOMER', profileId: 'profile_789' },
+                { type: 'AGENT', profileId: 'profile_456' },
+                { type: 'HUMAN_AGENT', profileId: 'profile_000' },
+              ],
+            },
           },
-        }),
-      ]);
+        ],
+      };
 
       const result = await processor.processEvent(event);
 
-      expect(result).toMatchObject({ success: true, createdCount: 1 });
-      expect(summaryPosts()[0]!.url).toContain(`/v1/Stores/${STORE_ID}/`);
+      expect(result.success).toBe(true);
+      expect(result.createdCount).toBe(2); // 1 summary x 2 customer profiles
+      expect(mockAdapter.history.post.map(r => r.url)).toEqual([
+        '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/ConversationSummaries',
+        '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_789/ConversationSummaries',
+      ]);
     });
 
-    it('writes every summary result of an event', async () => {
-      const result = await processor.processEvent(
-        ruleExecutionEvent([
-          operatorResult({ id: 'result_1' }),
-          operatorResult({ id: 'result_2', result: { text: 'Second summary' } }),
-        ])
+    it('should process an event without a memory store ID', async () => {
+      mockAdapter.onPost(/\/ConversationSummaries$/).reply(200, {
+        message: 'Summaries created',
+      });
+
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_123',
+        // Rule Execution webhooks carry no memoryStoreId
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
+        },
+        operatorResults: [
+          {
+            id: 'result_123',
+            operator: {
+              id: 'LY_SUM_789',
+            },
+            outputFormat: 'JSON',
+            result: { summaries: ['test summary'] },
+            dateCreated: '2024-01-15T10:00:00Z',
+            executionDetails: {
+              participants: [{ type: 'CUSTOMER', profileId: 'profile_123' }],
+            },
+          },
+        ],
+      };
+
+      const result = await processor.processEvent(event);
+
+      expect(result.success).toBe(true);
+      expect(result.createdCount).toBe(1);
+    });
+
+    it('should process a Rule Execution webhook payload', async () => {
+      mockAdapter.onPost(/\/ConversationSummaries$/).reply(200, {
+        message: 'Summaries created',
+      });
+
+      // As Conversation Intelligence sends it: the Summary operator's TEXT result, and
+      // an agent participant with a null profileId
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_conversation_123',
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
+          displayName: 'tac-test',
+          version: 3,
+          ruleId: 'intelligence_configurationrule_123',
+        },
+        operatorResults: [
+          {
+            id: 'intelligence_operatorresult_123',
+            operator: { id: 'LY_SUM_789', displayName: 'Summary', version: 6, parameters: {} },
+            outputFormat: 'TEXT',
+            result: { text: 'The customer asked to move their rental to Friday.' },
+            dateCreated: '2026-12-08T16:30:49.050540643Z',
+            referenceIds: ['CA123'],
+            executionDetails: {
+              trigger: { on: 'CONVERSATION_END', timestamp: '2026-12-08T16:30:36.374730850Z' },
+              communications: { first: 'conv_communication_1', last: 'conv_communication_9' },
+              channels: ['SMS', 'VOICE'],
+              participants: [
+                { id: 'conv_participant_1', profileId: 'profile_123', type: 'CUSTOMER' },
+                { id: 'conv_participant_2', profileId: null, type: 'AGENT' },
+              ],
+              resolvedContext: { memory: null, knowledge: null },
+            },
+            metadata: {
+              system: {
+                latencyMs: 12612,
+                resolvedModel: 'gpt-6-luna',
+                inputCharacters: 1343,
+                outputCharacters: 224,
+                inputTruncated: false,
+              },
+            },
+          },
+        ],
+      };
+
+      const result = await processor.processEvent(event);
+
+      expect(result).toMatchObject({ success: true, skipped: false, createdCount: 1 });
+      expect(mockAdapter.history.post[0]!.url).toContain('/Profiles/profile_123/');
+      expect(JSON.parse(mockAdapter.history.post[0]!.data as string)).toEqual({
+        summaries: [
+          {
+            content: 'The customer asked to move their rental to Friday.',
+            conversationId: 'conv_conversation_123',
+            occurredAt: '2026-12-08T16:30:49.050540643Z',
+            source: 'conversation-intelligence',
+          },
+        ],
+      });
+    });
+  });
+
+  describe('summary content by outputFormat', () => {
+    const summaryEvent = (outputFormat: string, result: unknown) => ({
+      accountId: 'AC123',
+      conversationId: 'conv_123',
+      intelligenceConfiguration: { id: 'LY_CONFIG_123' },
+      operatorResults: [
+        {
+          id: 'result_123',
+          operator: { id: 'LY_SUM_789' },
+          outputFormat,
+          result,
+          dateCreated: '2024-01-15T10:00:00Z',
+          executionDetails: {
+            participants: [{ type: 'CUSTOMER', profileId: 'profile_123' }],
+          },
+        },
+      ],
+    });
+
+    const postedContents = (): string[] =>
+      mockAdapter.history.post.flatMap(r =>
+        (JSON.parse(r.data as string) as { summaries: Array<{ content: string }> }).summaries.map(
+          s => s.content
+        )
       );
 
-      expect(result).toMatchObject({ success: true, createdCount: 2 });
-      expect(summaryPosts().length).toBe(2);
+    beforeEach(() => {
+      mockAdapter.onPost(/\/ConversationSummaries$/).reply(200, { message: 'ok' });
+    });
+
+    it.each([
+      ['TEXT', { text: 'One summary' }, ['One summary']],
+      [
+        'JSON',
+        { summaries: ['First', { summary: 'Second' }, '', { summary: ' ' }] },
+        ['First', 'Second'],
+      ],
+      ['JSON', { summary: 'One summary' }, ['One summary']],
+      ['JSON', { topic: 'refund', urgent: true }, ['{"topic":"refund","urgent":true}']],
+      ['CLASSIFICATION', { label: 'billing' }, ['billing']],
+      [
+        'EXTRACTION',
+        { entities: [{ text: 'Friday', label: 'date' }] },
+        ['[{"text":"Friday","label":"date"}]'],
+      ],
+    ])('stores a %s result %j as %j', async (outputFormat, result, expected) => {
+      const processed = await processor.processEvent(summaryEvent(outputFormat, result));
+
+      expect(processed).toMatchObject({ success: true, createdCount: expected.length });
+      expect(postedContents()).toEqual(expected);
+    });
+
+    it.each([
+      ['TEXT', { text: '  ' }],
+      ['TEXT', null],
+      ['JSON', {}],
+      ['JSON', { summaries: [] }],
+      ['CLASSIFICATION', { label: '' }],
+      ['EXTRACTION', { entities: [] }],
+      ['TEXT', 'a bare string'],
+      ['UNKNOWN_FORMAT', { text: 'not a known format' }],
+    ])('skips a %s result %j with no content', async (outputFormat, result) => {
+      const processed = await processor.processEvent(summaryEvent(outputFormat, result));
+
+      expect(processed).toMatchObject({ success: true, skipped: true, createdCount: 0 });
+      expect(mockAdapter.history.post.length).toBe(0);
     });
   });
 });
