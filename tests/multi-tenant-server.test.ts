@@ -1,0 +1,660 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import twilio from 'twilio';
+import WebSocket from 'ws';
+import { createHash } from 'node:crypto';
+import { TAC, VoiceChannel, SMSChannel, createTACInstanceCache } from '@twilio/tac-core';
+import { TACServer } from '@twilio/tac-server';
+import { createTestTAC } from './helpers/tac';
+
+const sid = (n: number): string => 'AC' + n.toString(16).padStart(32, '0');
+const A = sid(0xa);
+const B = sid(0xb);
+const UNKNOWN = sid(0xdead);
+
+const token = (accountSid: string): string => `token-${accountSid.slice(-4)}`;
+
+function tenantConfig(accountSid: string, overrides: Record<string, unknown> = {}) {
+  return {
+    accountSid,
+    authToken: token(accountSid),
+    apiKey: 'SKkey',
+    apiSecret: 'secret',
+    phoneNumber: '+15555550100',
+    voicePublicDomain: 'agents.example.com',
+    ...overrides,
+  };
+}
+
+let nextPort = 5200;
+const getPort = (): number => nextPort++;
+
+interface Tenant {
+  tac: TAC;
+  voice: VoiceChannel;
+}
+
+async function voiceTenant(accountSid: string, overrides: Record<string, unknown> = {}): Promise<Tenant> {
+  const tac = await TAC.create({ config: tenantConfig(accountSid, overrides) });
+  const voice = new VoiceChannel(tac);
+  tac.registerChannel(voice);
+  return { tac, voice };
+}
+
+function signForm(authToken: string, url: string, params: Record<string, string>): string {
+  return twilio.getExpectedTwilioSignature(authToken, url, params);
+}
+
+describe('TACServer multi-tenant mode', () => {
+  let port: number;
+  let base: string;
+  let server: TACServer | undefined;
+  let tenants: Map<string, Tenant>;
+  let getTAC: ReturnType<typeof vi.fn>;
+
+  async function start(extra: Record<string, unknown> = {}): Promise<TACServer> {
+    server = new TACServer({ getTAC, port, ...extra });
+    await server.start();
+    return server;
+  }
+
+  async function postForm(
+    path: string,
+    params: Record<string, string>,
+    signer: string | undefined
+  ): Promise<Response> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
+    if (signer) headers['X-Twilio-Signature'] = signForm(signer, `https://localhost:${port}${path}`, params);
+    return fetch(`${base}${path}`, {
+      method: 'POST',
+      headers,
+      body: new URLSearchParams(params).toString(),
+    });
+  }
+
+  async function postJson(path: string, payload: unknown, signer: string | undefined): Promise<Response> {
+    const body = JSON.stringify(payload);
+    const hash = createHash('sha256').update(body).digest('hex');
+    const sep = path.includes('?') ? '&' : '?';
+    const signedPath = `${path}${sep}bodySHA256=${hash}`;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (signer) {
+      headers['X-Twilio-Signature'] = twilio.getExpectedTwilioSignature(
+        signer,
+        `https://localhost:${port}${signedPath}`,
+        {}
+      );
+    }
+    return fetch(`${base}${signedPath}`, { method: 'POST', headers, body });
+  }
+
+  beforeEach(async () => {
+    port = getPort();
+    base = `http://localhost:${port}`;
+    tenants = new Map([
+      [A, await voiceTenant(A)],
+      [B, await voiceTenant(B)],
+    ]);
+    getTAC = vi.fn(async (accountSid: string) => tenants.get(accountSid)?.tac);
+  });
+
+  afterEach(async () => {
+    await server?.stop().catch(() => {});
+    server = undefined;
+    for (const { tac } of tenants.values()) tac.shutdown({ flushAnalytics: false });
+    vi.restoreAllMocks();
+  });
+
+  describe('construction', () => {
+    it('takes getTAC in place of a TAC', () => {
+      expect(() => new TACServer({ getTAC })).not.toThrow();
+    });
+
+    it('rejects voiceChannel and messagingChannels, which come from each tenant TAC', () => {
+      const { voice } = tenants.get(A)!;
+      expect(() => new TACServer({ getTAC, voiceChannel: voice } as never)).toThrow(/voiceChannel/);
+      expect(() => new TACServer({ getTAC, messagingChannels: [] } as never)).toThrow(
+        /messagingChannels/
+      );
+    });
+
+    it('rejects a getTAC that is not a function', () => {
+      expect(() => new TACServer({ getTAC: 'nope' } as never)).toThrow(/getTAC/);
+    });
+
+    it('checks call-event path collisions against its own voice paths', () => {
+      expect(
+        () =>
+          new TACServer({
+            getTAC,
+            voiceCallEventPath: '/hooks',
+            webhookPaths: { twiml: '/hooks/status' },
+          })
+      ).toThrow(/collides/);
+    });
+
+    it('rejects a voice path without a leading slash', () => {
+      expect(() => new TACServer({ getTAC, voiceWebsocketPath: 'ws' })).toThrow(/voiceWebsocketPath/);
+    });
+  });
+
+  describe('inbound call TwiML', () => {
+    it("serves the tenant's TwiML when signed with its token", async () => {
+      await start();
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1', From: '+15555550101' }, token(A));
+      expect(res.status).toBe(200);
+      const twiml = await res.text();
+      expect(twiml).toContain(`wss://agents.example.com/ws?accountSid=${A}`);
+      expect(getTAC).toHaveBeenCalledWith(A);
+    });
+
+    it("rejects tenant A's request signed with tenant B's token", async () => {
+      await start();
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
+      expect(res.status).toBe(403);
+    });
+
+    it('rejects an unsigned request', async () => {
+      await start();
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, undefined);
+      expect(res.status).toBe(403);
+    });
+
+    it('answers an unknown account exactly like a bad signature', async () => {
+      await start();
+      const unknown = await postForm('/twiml', { AccountSid: UNKNOWN, CallSid: 'CA1' }, token(UNKNOWN));
+      const badSig = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
+      expect(unknown.status).toBe(403);
+      expect(await unknown.json()).toEqual(await badSig.json());
+    });
+
+    it('logs an unknown account and a bad signature differently', async () => {
+      const s = await start();
+      const warn = vi.spyOn(s.fastify.log, 'warn');
+      await postForm('/twiml', { AccountSid: UNKNOWN, CallSid: 'CA1' }, token(UNKNOWN));
+      await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
+      const messages = warn.mock.calls.map(call => call[1]);
+      expect(messages).toContain('Unknown account');
+      expect(messages).toContain('Invalid Twilio webhook signature');
+      const badSignature = warn.mock.calls.find(call => call[1] === 'Invalid Twilio webhook signature');
+      expect(badSignature?.[0]).toMatchObject({ accountSid: A });
+    });
+
+    it('returns 400 when the Account SID is missing', async () => {
+      await start();
+      const res = await postForm('/twiml', { CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(400);
+      expect(getTAC).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 for a malformed Account SID', async () => {
+      await start();
+      const res = await postForm('/twiml', { AccountSid: 'ACnot-a-sid', CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(400);
+      expect(getTAC).not.toHaveBeenCalled();
+    });
+
+    it('returns 503 when getTAC throws, and logs the account', async () => {
+      getTAC.mockRejectedValueOnce(new Error('db down'));
+      const s = await start();
+      const error = vi.spyOn(s.fastify.log, 'error');
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(503);
+      expect(error.mock.calls.some(call => JSON.stringify(call).includes(A))).toBe(true);
+    });
+
+    it('returns 500 when the tenant TAC has no voice channel', async () => {
+      const bare = await TAC.create({ config: tenantConfig(A) });
+      getTAC.mockResolvedValue(bare);
+      await start();
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(500);
+      bare.shutdown({ flushAnalytics: false });
+    });
+
+    it("returns 500 when the tenant TAC's voice paths differ from the server's", async () => {
+      tenants.set(A, await voiceTenant(A, { voiceWebsocketPath: '/other-ws' }));
+      const s = await start();
+      const error = vi.spyOn(s.fastify.log, 'error');
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(500);
+      expect(JSON.stringify(error.mock.calls)).toContain('voiceWebsocketPath');
+    });
+
+    it("returns 500 when getTAC returns another account's TAC", async () => {
+      getTAC.mockResolvedValue(tenants.get(B)!.tac);
+      const s = await start();
+      const error = vi.spyOn(s.fastify.log, 'error');
+      // Signed with B's token, which the wrong TAC would otherwise accept
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
+      expect(res.status).toBe(500);
+      expect(JSON.stringify(error.mock.calls)).toContain('another account');
+    });
+
+    it('tags the callback URLs of a TAC built without the cache', async () => {
+      tenants.set(A, await voiceTenant(A));
+      await start();
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain(`accountSid=${A}`);
+    });
+  });
+
+  describe('callbacks on URLs TAC minted', () => {
+    it("routes a call-status event by the accountSid query param", async () => {
+      await start();
+      const seenA = vi.fn();
+      const seenB = vi.fn();
+      tenants.get(A)!.voice.onCallStatus(seenA);
+      tenants.get(B)!.voice.onCallStatus(seenB);
+
+      const res = await postForm(
+        `/twilio/call-events/status?accountSid=${A}`,
+        { CallSid: 'CA1', CallStatus: 'completed' },
+        token(A)
+      );
+
+      expect(res.status).toBe(200);
+      expect(seenA).toHaveBeenCalledTimes(1);
+      expect(seenB).not.toHaveBeenCalled();
+    });
+
+    it('falls back to AccountSid in the body when the query param is absent', async () => {
+      await start();
+      const seenB = vi.fn();
+      tenants.get(B)!.voice.onAmd(seenB);
+      const res = await postForm(
+        '/twilio/call-events/amd',
+        { AccountSid: B, CallSid: 'CA1', AnsweredBy: 'human' },
+        token(B)
+      );
+      expect(res.status).toBe(200);
+      expect(seenB).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects a request whose query and body name different accounts', async () => {
+      await start();
+      const res = await postForm(
+        `/conversation-relay-callback?accountSid=${A}`,
+        { AccountSid: B, CallSid: 'CA1' },
+        token(A)
+      );
+      expect(res.status).toBe(403);
+      expect(getTAC).not.toHaveBeenCalled();
+    });
+
+    it('serves the ConversationRelay action callback for the tenant', async () => {
+      await start();
+      const handle = vi.spyOn(tenants.get(A)!.voice, 'handleTwilioProviderCallback');
+      const res = await postForm(
+        `/conversation-relay-callback?accountSid=${A}`,
+        { AccountSid: A, CallSid: 'CA1', CallStatus: 'completed' },
+        token(A)
+      );
+      expect(res.status).not.toBe(403);
+      expect(handle).toHaveBeenCalledTimes(1);
+    });
+
+    it('serves call events on custom voice paths', async () => {
+      tenants.set(A, await voiceTenant(A, { voiceCallEventPath: '/hooks/calls' }));
+      await start({ voiceCallEventPath: '/hooks/calls' });
+      const seen = vi.fn();
+      tenants.get(A)!.voice.onRecording(seen);
+      const res = await postForm(
+        `/hooks/calls/recording?accountSid=${A}`,
+        { CallSid: 'CA1', RecordingSid: 'RE1', RecordingUrl: 'https://example.com/r', RecordingStatus: 'completed' },
+        token(A)
+      );
+      expect(res.status).toBe(200);
+      expect(seen).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Conversation Orchestrator webhook', () => {
+    async function messagingTenant(accountSid: string): Promise<{ tac: TAC; sms: SMSChannel }> {
+      const tac = await createTestTAC(
+        tenantConfig(accountSid, {
+          conversationConfigurationId: 'conv_configuration_01kbjqhn79f0fvwfsxqzd5nqhd',
+        }) as never
+      );
+      const sms = new SMSChannel(tac);
+      tac.registerChannel(sms);
+      return { tac, sms };
+    }
+
+    it("fans out only to the named tenant's channels", async () => {
+      const a = await messagingTenant(A);
+      const b = await messagingTenant(B);
+      tenants.set(A, { tac: a.tac, voice: undefined as never });
+      tenants.set(B, { tac: b.tac, voice: undefined as never });
+      const processA = vi.spyOn(a.sms, 'processWebhook').mockResolvedValue(undefined);
+      const processB = vi.spyOn(b.sms, 'processWebhook').mockResolvedValue(undefined);
+      await start();
+
+      const res = await postJson(
+        '/webhook',
+        { eventType: 'COMMUNICATION_CREATED', data: { accountId: A, conversationId: 'conv_1' } },
+        token(A)
+      );
+
+      expect(res.status).toBe(200);
+      expect(processA).toHaveBeenCalledTimes(1);
+      expect(processB).not.toHaveBeenCalled();
+    });
+
+    it("rejects a JSON webhook signed with another tenant's token", async () => {
+      await start();
+      const res = await postJson(
+        '/webhook',
+        { eventType: 'COMMUNICATION_CREATED', data: { accountId: A } },
+        token(B)
+      );
+      expect(res.status).toBe(403);
+    });
+
+    it('returns 400 when the JSON body names no account', async () => {
+      await start();
+      const res = await postJson('/webhook', { eventType: 'COMMUNICATION_CREATED', data: {} }, token(A));
+      expect(res.status).toBe(400);
+    });
+
+    it('returns 200 and processes nothing for a tenant with no messaging channels', async () => {
+      await start();
+      const res = await postJson(
+        '/webhook',
+        { eventType: 'COMMUNICATION_CREATED', data: { accountId: A } },
+        token(A)
+      );
+      expect(res.status).toBe(200);
+    });
+
+    it('keeps the tenant busy until fanned-out processing finishes', async () => {
+      const a = await messagingTenant(A);
+      tenants.set(A, { tac: a.tac, voice: undefined as never });
+      let finish!: () => void;
+      vi.spyOn(a.sms, 'processWebhook').mockReturnValue(new Promise<void>(r => (finish = r)));
+      await start();
+
+      await postJson('/webhook', { eventType: 'X', data: { accountId: A } }, token(A));
+      expect(a.tac.isIdle()).toBe(false);
+
+      finish();
+      await a.tac.whenIdle();
+      expect(a.tac.isIdle()).toBe(true);
+    });
+  });
+
+  describe('Conversation Intelligence webhook', () => {
+    it('routes by the top-level accountId', async () => {
+      const process = vi
+        .spyOn(tenants.get(B)!.tac, 'processCintelEvent')
+        .mockResolvedValue({ success: true, skipped: true, skipReason: 'test' } as never);
+      vi.spyOn(tenants.get(B)!.tac, 'isCintelEnabled').mockReturnValue(true);
+      await start({ webhookPaths: { cintel: '/cintel' } });
+
+      const res = await postJson('/cintel', { accountId: B, conversationId: 'conv_1' }, token(B));
+
+      expect(res.status).toBe(200);
+      expect(process).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns 400 when the tenant has Conversation Intelligence off', async () => {
+      await start({ webhookPaths: { cintel: '/cintel' } });
+      const res = await postJson('/cintel', { accountId: A }, token(A));
+      expect(res.status).toBe(400);
+    });
+  });
+
+  describe('activity tracking', () => {
+    it('keeps the tenant busy while its request is handled', async () => {
+      const { tac, voice } = tenants.get(A)!;
+      let finish!: () => void;
+      let busyDuring: boolean | undefined;
+      vi.spyOn(voice, 'handleIncomingCall').mockImplementation(async () => {
+        busyDuring = !tac.isIdle();
+        await new Promise<void>(r => (finish = r));
+        return '<Response/>';
+      });
+      await start();
+
+      const pending = postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      finish();
+      await pending;
+
+      expect(busyDuring).toBe(true);
+      await tac.whenIdle();
+      expect(tac.isIdle()).toBe(true);
+    });
+
+    it('releases the tenant when the signature check fails', async () => {
+      await start();
+      await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
+      expect(tenants.get(A)!.tac.isIdle()).toBe(true);
+    });
+  });
+
+  describe('WebSocket', () => {
+    const wsUrl = (query: string): string => `ws://localhost:${port}/ws${query}`;
+
+    function signWs(signer: string, params: Record<string, string>): string {
+      return twilio.getExpectedTwilioSignature(signer, `wss://localhost:${port}/ws`, params);
+    }
+
+    function closeOf(ws: WebSocket): Promise<{ code: number; reason: string }> {
+      return new Promise(resolve =>
+        ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() }))
+      );
+    }
+
+    it("hands the connection to the tenant's voice channel", async () => {
+      const handleA = vi
+        .spyOn(tenants.get(A)!.voice, 'handleWebSocketConnection')
+        .mockImplementation(() => {});
+      const handleB = vi.spyOn(tenants.get(B)!.voice, 'handleWebSocketConnection');
+      await start();
+
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
+      });
+      await new Promise(resolve => ws.on('open', resolve));
+      await vi.waitFor(() => expect(handleA).toHaveBeenCalledTimes(1));
+      expect(handleB).not.toHaveBeenCalled();
+      ws.close();
+    });
+
+    it('accepts a signature computed over the full URL, query included', async () => {
+      const handle = vi
+        .spyOn(tenants.get(A)!.voice, 'handleWebSocketConnection')
+        .mockImplementation(() => {});
+      await start();
+      const signature = twilio.getExpectedTwilioSignature(
+        token(A),
+        `wss://localhost:${port}/ws?accountSid=${A}`,
+        {}
+      );
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), { headers: { 'x-twilio-signature': signature } });
+      await new Promise(resolve => ws.on('open', resolve));
+      await vi.waitFor(() => expect(handle).toHaveBeenCalledTimes(1));
+      ws.close();
+    });
+
+    it('does not lose messages sent before the tenant TAC is ready', async () => {
+      const received: string[] = [];
+      vi.spyOn(tenants.get(A)!.voice, 'handleWebSocketConnection').mockImplementation(socket => {
+        socket.on('message', data => received.push(data.toString()));
+      });
+      let release!: () => void;
+      const gate = new Promise<void>(r => (release = r));
+      getTAC.mockImplementation(async (accountSid: string) => {
+        await gate;
+        return tenants.get(accountSid)?.tac;
+      });
+      await start();
+
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
+      });
+      await new Promise(resolve => ws.on('open', resolve));
+      ws.send('{"type":"setup"}');
+      ws.send('{"type":"prompt"}');
+      await new Promise(r => setTimeout(r, 50));
+      release();
+
+      await vi.waitFor(() => expect(received).toEqual(['{"type":"setup"}', '{"type":"prompt"}']));
+      ws.close();
+    });
+
+    it('keeps the tenant busy while the socket is open', async () => {
+      const { tac, voice } = tenants.get(A)!;
+      vi.spyOn(voice, 'handleWebSocketConnection').mockImplementation(() => {});
+      await start();
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
+      });
+      await new Promise(resolve => ws.on('open', resolve));
+      await vi.waitFor(() => expect(tac.isIdle()).toBe(false));
+      ws.close();
+      await vi.waitFor(() => expect(tac.isIdle()).toBe(true));
+    });
+
+    it.each([
+      ['no accountSid', '', () => signWs(token(A), {}), 1008],
+      ['a malformed accountSid', '?accountSid=ACbad', () => signWs(token(A), { accountSid: 'ACbad' }), 1008],
+      ['an unknown account', `?accountSid=${UNKNOWN}`, () => signWs(token(UNKNOWN), { accountSid: UNKNOWN }), 1008],
+      ["another tenant's token", `?accountSid=${A}`, () => signWs(token(B), { accountSid: A }), 1008],
+    ])('closes the socket for %s', async (_label, query, signature, code) => {
+      await start();
+      const ws = new WebSocket(wsUrl(query), { headers: { 'x-twilio-signature': signature() } });
+      const closed = await closeOf(ws);
+      expect(closed.code).toBe(code);
+    });
+
+    it('rejects a host header that is not a valid URL host, and keeps serving', async () => {
+      await start();
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: {
+          'x-twilio-signature': signWs(token(A), { accountSid: A }),
+          'x-forwarded-host': 'example.com:99999',
+        },
+      });
+      expect((await closeOf(ws)).code).toBe(1008);
+
+      const res = await fetch(`${base}/twiml`, { method: 'POST' });
+      expect(res.status).toBe(400);
+    });
+
+    it("closes the socket when getTAC returns another account's TAC", async () => {
+      getTAC.mockResolvedValue(tenants.get(B)!.tac);
+      await start();
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(B), { accountSid: A }) },
+      });
+      expect((await closeOf(ws)).code).toBe(1011);
+    });
+
+    it('drops the socket for a tenant with no voice channel', async () => {
+      const bare = await TAC.create({ config: tenantConfig(A) });
+      getTAC.mockResolvedValue(bare);
+      await start();
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
+      });
+      ws.on('error', () => {});
+      const closed = await closeOf(ws);
+      expect(closed.code).not.toBe(1000);
+      bare.shutdown({ flushAnalytics: false });
+    });
+
+    it('closes with 1011 when getTAC throws', async () => {
+      getTAC.mockRejectedValueOnce(new Error('db down'));
+      await start();
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
+      });
+      expect((await closeOf(ws)).code).toBe(1011);
+    });
+
+    it('releases the tenant when the caller hangs up before the TAC is ready', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>(r => (release = r));
+      getTAC.mockImplementation(async (accountSid: string) => {
+        await gate;
+        return tenants.get(accountSid)?.tac;
+      });
+      const handle = vi.spyOn(tenants.get(A)!.voice, 'handleWebSocketConnection');
+      await start();
+
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
+      });
+      await new Promise(resolve => ws.on('open', resolve));
+      ws.close();
+      await new Promise(r => setTimeout(r, 50));
+      release();
+      await new Promise(r => setTimeout(r, 50));
+
+      expect(handle).not.toHaveBeenCalled();
+      expect(tenants.get(A)!.tac.isIdle()).toBe(true);
+    });
+  });
+
+  describe('with createTACInstanceCache', () => {
+    it('serves two tenants end to end from one server', async () => {
+      const configured: string[] = [];
+      const cache = createTACInstanceCache({
+        getTACConfigurationForAccountSid: accountSid =>
+          accountSid === A || accountSid === B
+            ? { config: tenantConfig(accountSid) }
+            : undefined,
+        configureTACInstance: (tac, accountSid) => {
+          configured.push(accountSid);
+          tac.registerChannel(new VoiceChannel(tac));
+        },
+      });
+      server = new TACServer({ getTAC: cache.getTAC, port });
+      await server.start();
+
+      const resA = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      const resB = await postForm('/twiml', { AccountSid: B, CallSid: 'CA2' }, token(B));
+      const resForged = await postForm('/twiml', { AccountSid: B, CallSid: 'CA3' }, token(A));
+
+      expect(resA.status).toBe(200);
+      expect(await resA.text()).toContain(`accountSid=${A}`);
+      expect(resB.status).toBe(200);
+      expect(await resB.text()).toContain(`accountSid=${B}`);
+      expect(resForged.status).toBe(403);
+      expect(configured.sort()).toEqual([A, B].sort());
+
+      await server.stop();
+      server = undefined;
+      await cache.shutdown();
+    });
+  });
+});
+
+describe('TACServer single-tenant mode', () => {
+  it('still takes a TAC and does not require accountSid', async () => {
+    const port = getPort();
+    const tac = await TAC.create({
+      config: tenantConfig(A),
+    });
+    tac.registerChannel(new VoiceChannel(tac));
+    const server = new TACServer(tac, { port });
+    await server.start();
+
+    const params = { CallSid: 'CA1' };
+    const res = await fetch(`http://localhost:${port}/twiml`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Twilio-Signature': signForm(token(A), `https://localhost:${port}/twiml`, params),
+      },
+      body: new URLSearchParams(params).toString(),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('url="wss://agents.example.com/ws"');
+    await server.stop();
+    tac.shutdown({ flushAnalytics: false });
+  });
+});

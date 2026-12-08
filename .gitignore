@@ -25,3 +25,6 @@ getting_started/examples/*/dist/
 .claude/skills/*
 !.claude/skills/sync-to-python-sdk/
 !.claude/skills/create-release-pr/
+
+# Multi-tenant example credentials
+getting_started/examples/multi-tenant/tenants.json

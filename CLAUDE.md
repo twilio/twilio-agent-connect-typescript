@@ -28,7 +28,7 @@ npm run typecheck      # tsc --noEmit (root, then getting_started/twilio-setup)
 npm run docs           # Generate the API reference site (TypeDoc) into docs/
 npm run docs:watch     # Regenerate the docs on change
 npm run setup          # Start the Twilio setup wizard
-npm run example:overview   # Also example:getting-started, example:chat
+npm run example:overview   # Also example:getting-started, example:chat, example:multi-tenant
 ```
 
 ESLint covers `packages/*/src`, `src` and `getting_started/twilio-setup/src`; Prettier covers those plus all of `getting_started/`; neither runs on `tests/`. The root `tsconfig.json` excludes `getting_started/`.
@@ -125,6 +125,19 @@ docs/                    # TypeDoc output (gitignored, published to gh-pages by 
 
 It also takes `voiceChannel`, `messagingChannels` (both registered on TAC for you) and `fastify` / `fastifyInstance`. The voice WebSocket and `<Connect action>` paths come from `TACConfig`, not `webhookPaths`.
 
+### Multi-Tenant Mode
+
+`new TACServer({ getTAC })` (instead of `new TACServer(tac, ...)`) serves several Twilio accounts from one server, one TAC per account. It rejects `voiceChannel`/`messagingChannels` (register channels on each tenant's TAC) and takes the voice paths as server options (`voiceWebsocketPath`, `voiceActionPath`, `voiceCallEventPath`), shared by all tenants.
+
+- **Account SID**: the `accountSid` query parameter on URLs TAC mints (the multi-tenant server and the instance cache turn this on for each tenant TAC), else the body (`AccountSid`, `data.accountId`, `accountId`). Query and body disagreeing is a 403; missing or malformed is a 400.
+- **Signature**: checked with the tenant's auth token. An unknown account gets the same 403 as a bad signature; `getTAC` throwing is a 503; a TAC for another account is a 500. WebSockets close 1008/1011 for the same cases, and messages arriving during the async lookup are buffered and replayed.
+- **`createTACInstanceCache()`** (`packages/core/src/lib/tac-instance-cache.ts`) builds `getTAC` from `getTACConfigurationForAccountSid` (returns `{ config, context }` or `undefined`) and `configureTACInstance(tac, accountSid, context)`. It tags each TAC's callback URLs with `accountSid`, gives each TAC `logger.child({ accountSid })`, caches unknown accounts (`unknownAccountTtlMs`), backs off per account after a failed build (no retry; each wait jittered down to half), remembers at most 10,000 unknown or failed accounts (oldest dropped), and evicts the least recently used idle TAC above `maxTenants` (500) or after `idleTimeoutMs` (30 min). Measured cost is ~7 KB per voice-only TAC and ~25 KB orchestrated. `invalidate()` drops a tenant after a config change; `warm()` builds a list up front.
+- **Activity tracking**: the server marks a TAC busy for each request and each open voice WebSocket (`tac.trackActivity()`); the cache never evicts a busy TAC and shuts an evicted one down only once it is idle (`tac.whenIdle()`).
+- **Analytics** is one client per process, so evicted TACs shut down with `flushAnalytics: false` and the server flushes once on shutdown.
+- **Media Streams is not supported** in multi-tenant mode: `<Stream url>` rejects query strings, so its URL is never tagged. URLs the app overrides are not tagged either.
+
+**See full example**: `getting_started/examples/multi-tenant/`
+
 ### Customizing Voice TwiML
 
 The default greeting (`DEFAULT_WELCOME_GREETING` in `channels/voice/conversation-relay/twiml.ts`) and other ConversationRelay attributes are set on the voice channel, not the server. TACServer no longer accepts `conversationRelayConfig`; its schema rejects it.
@@ -184,7 +197,8 @@ CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, type
 2. **Voice TwiML options live on `VoiceChannel`** - TACServer rejects `conversationRelayConfig`.
 3. **Messaging sessions last one turn** - don't keep cross-turn state in `session.metadata`; key it by `conversationId` yourself.
 4. **`"once"` memory is voice-only** - on messaging channels it warns and runs as `"always"`.
-5. **Keep the Python SDK in sync** - a public behavior change here needs a matching change there.
+5. **Multi-tenant `getTAC` must return a fully set-up TAC** - channels registered and fast on repeat calls; `createTACInstanceCache()` does both. The server tags callback URLs itself.
+6. **Keep the Python SDK in sync** - a public behavior change here needs a matching change there.
 
 ## Related Documentation
 

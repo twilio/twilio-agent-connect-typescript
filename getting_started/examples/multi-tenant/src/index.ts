@@ -1,0 +1,84 @@
+/**
+ * Example: One server, many Twilio accounts
+ *
+ * A single TACServer answers webhooks for several Twilio accounts. Each
+ * account gets its own TAC (its own credentials, channels and callbacks),
+ * built the first time a request for that account arrives and cached after.
+ *
+ * Key concepts:
+ * 1. `createTACInstanceCache()` turns "how do I configure account X?" into a
+ *    `getTAC(accountSid)` function. It caches each TAC, evicts idle ones, and
+ *    remembers unknown accounts for a minute so they cannot force lookups.
+ * 2. `new TACServer({ getTAC })` switches the server to multi-tenant mode. It
+ *    reads the Account SID from the request, validates the Twilio signature
+ *    with that account's auth token, and hands the request to that account's
+ *    TAC. Unknown accounts get the same 403 as a bad signature.
+ * 3. Channels and callbacks are set up per account in `configureTACInstance`.
+ *
+ * Tenants come from `tenants.json` (copy `tenants.example.json`). In
+ * production, look them up in your database or secrets store instead.
+ */
+
+import { readFileSync } from 'node:fs';
+import { config as loadEnv } from 'dotenv';
+import {
+  createTACInstanceCache,
+  SMSChannel,
+  TACServer,
+  VoiceChannel,
+  type TACConfigInput,
+} from 'twilio-agent-connect';
+
+loadEnv({ path: '../.env' });
+
+interface Tenant {
+  name: string;
+  greeting: string;
+  config: Omit<TACConfigInput, 'accountSid'>;
+}
+
+const tenantsFile = process.env.TENANTS_FILE ?? './tenants.json';
+const tenants = JSON.parse(readFileSync(tenantsFile, 'utf8')) as Record<string, Tenant>;
+const voicePublicDomain = process.env.TWILIO_VOICE_PUBLIC_DOMAIN;
+
+const tacs = createTACInstanceCache<Tenant>({
+  getTACConfigurationForAccountSid: accountSid => {
+    const tenant = tenants[accountSid];
+    if (!tenant) return undefined;
+    return {
+      config: { ...tenant.config, ...(voicePublicDomain && { voicePublicDomain }) },
+      context: tenant,
+    };
+  },
+
+  configureTACInstance: (tac, _accountSid, tenant) => {
+    if (voicePublicDomain) {
+      tac.registerChannel(
+        new VoiceChannel(tac, { defaultTwimlOptions: { welcomeGreeting: tenant.greeting } })
+      );
+    }
+    // SMS arrives through Conversation Orchestrator, so it needs a conversation configuration.
+    if (tenant.config.conversationConfigurationId) {
+      tac.registerChannel(new SMSChannel(tac));
+    }
+
+    tac.onMessageReady(({ message }) => {
+      // Call your LLM here, with a prompt and tools chosen for this tenant.
+      return `[${tenant.name}] You said: ${message}`;
+    });
+  },
+});
+
+// Build every known tenant up front so the first call to each is not slowed
+// by a cold start. Optional: getTAC builds on demand either way.
+const warmed = await tacs.warm(Object.keys(tenants));
+console.log(
+  `Tenants ready: ${warmed.ready.length}, unknown: ${warmed.unknown.length}, failed: ${warmed.failed.length}`
+);
+
+const server = new TACServer({ getTAC: tacs.getTAC });
+
+server.start().catch(error => {
+  console.error('Failed to start server:', error);
+  process.exit(1);
+});
