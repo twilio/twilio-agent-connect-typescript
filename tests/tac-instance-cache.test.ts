@@ -172,6 +172,61 @@ describe('createTACInstanceCache', () => {
       expect(create).toHaveBeenCalledTimes(1);
     });
 
+    describe('a request that starts as the shared lookup ends', () => {
+      // Each resolver call waits on its own gate. The second request starts
+      // `hops` microtasks after the first lookup ends, so some land between
+      // the lookup ending and its build starting.
+      function gatedLookups(gates: Array<Promise<void>>): void {
+        let calls = 0;
+        resolver.mockImplementation(async (accountSid: string) => {
+          await gates[calls++];
+          return { config: tenantConfig(accountSid), context: tenants.get(accountSid)! };
+        });
+      }
+
+      async function startAfter(gate: Promise<void>, hops: number): Promise<void> {
+        await gate;
+        for (let i = 0; i < hops; i++) await Promise.resolve();
+      }
+
+      it('joins the build', async () => {
+        for (let hops = 0; hops < 10; hops++) {
+          let open!: () => void;
+          const gate = new Promise<void>(resolve => (open = resolve));
+          gatedLookups([gate, Promise.resolve()]);
+          configure.mockClear();
+          const tenantsCache = makeCache();
+          const first = tenantsCache.getTAC(A);
+          const second = startAfter(gate, hops).then(() => tenantsCache.getTAC(A));
+          open();
+          expect(await second).toBe(await first);
+          expect(configure).toHaveBeenCalledTimes(1);
+          await tenantsCache.shutdown();
+        }
+      });
+
+      it('reuses the TAC its build made', async () => {
+        for (let hops = 0; hops < 10; hops++) {
+          let openFirst!: () => void;
+          let openSecond!: () => void;
+          const firstGate = new Promise<void>(resolve => (openFirst = resolve));
+          const secondGate = new Promise<void>(resolve => (openSecond = resolve));
+          gatedLookups([firstGate, secondGate]);
+          configure.mockClear();
+          const tenantsCache = makeCache();
+          const first = tenantsCache.getTAC(A);
+          const second = startAfter(firstGate, hops).then(() => tenantsCache.getTAC(A));
+          openFirst();
+          const built = await first;
+          openSecond();
+          expect(await second).toBe(built);
+          expect(configure).toHaveBeenCalledTimes(1);
+          expect(tenantsCache.size).toBe(1);
+          await tenantsCache.shutdown();
+        }
+      });
+    });
+
     it('keeps tenants apart', async () => {
       const tenantsCache = makeCache();
       const a = await tenantsCache.getTAC(A);

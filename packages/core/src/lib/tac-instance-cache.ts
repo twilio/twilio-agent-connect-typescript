@@ -433,8 +433,19 @@ export function createTACInstanceCache<TContext = undefined>(
     if (!lookup) return Promise.resolve(undefined);
     // Per request, so a forged request can't fail a real one sharing the lookup.
     if (verify && !verify(lookup.config.authToken)) return Promise.resolve(undefined);
+    // A request can start its own lookup in the moment between the shared
+    // lookup ending and its build starting, so join whatever that build made.
+    if (isCurrent(accountSid, lookup.generation)) {
+      const entry = entries.get(accountSid);
+      if (entry) {
+        entry.lastUsedAt = Date.now();
+        return Promise.resolve(entry.tac);
+      }
+    }
     const inFlight = builds.get(accountSid);
-    return (inFlight?.lookup === lookup ? inFlight : startBuild(accountSid, lookup)).promise;
+    return (
+      inFlight?.lookup.generation === lookup.generation ? inFlight : startBuild(accountSid, lookup)
+    ).promise;
   }
 
   function getTAC(accountSid: string, verify?: SignatureCheck): Promise<TAC | undefined> {
