@@ -100,7 +100,8 @@ export interface TACInstanceCache {
    * With `verify`, the tenant is looked up and the request's signature checked
    * against its auth token before a TAC is built; a rejected request gets
    * `undefined` and builds nothing. `TACServer` passes it; leave it out for
-   * your own calls.
+   * your own calls. A failed build backs the account off; a failed resolver
+   * call does so only for a call made without `verify`.
    */
   getTAC: (accountSid: string, verify?: SignatureCheck) => Promise<TAC | undefined>;
 
@@ -155,6 +156,9 @@ interface Slot {
   lookupDone: boolean;
   build?: Promise<TAC>;
   waiters: number;
+  // Set once a caller that needs no signature check (a direct call or
+  // `warm`) joins. Only then may a failed lookup back the account off.
+  trusted: boolean;
 }
 
 function requireNumber(name: string, value: number, min: number, integer = false): number {
@@ -326,9 +330,14 @@ export function createTACInstanceCache<TContext = undefined>(
     (generations.get(accountSid) ?? 0) === generation;
 
   /** Run a lookup or build, backing the account off if it fails. */
-  function guarded<T>(accountSid: string, generation: number, step: Promise<T>): Promise<T> {
+  function guarded<T>(
+    accountSid: string,
+    generation: number,
+    step: Promise<T>,
+    backsOff: () => boolean = () => true
+  ): Promise<T> {
     return step.catch((error: unknown) => {
-      if (!closed && isCurrent(accountSid, generation)) {
+      if (!closed && isCurrent(accountSid, generation) && backsOff()) {
         const previous = failures.get(accountSid)?.backoffMs;
         const backoffMs = previous ? Math.min(previous * 2, backoffMaxMs) : backoffInitialMs;
         const waitMs = Math.round(backoffMs * (0.5 + Math.random() / 2));
@@ -375,13 +384,22 @@ export function createTACInstanceCache<TContext = undefined>(
 
   function openSlot(accountSid: string): Slot {
     const generation = generations.get(accountSid) ?? 0;
+    // A lookup runs before any signature check, so a forged request can
+    // trigger one. Its failure backs the account off only for a trusted
+    // caller; otherwise forged traffic could lock out the real tenant.
     const slot: Slot = {
-      lookup: guarded(accountSid, generation, lookUp(accountSid, generation)).finally(() => {
+      lookup: guarded(
+        accountSid,
+        generation,
+        lookUp(accountSid, generation),
+        () => slot.trusted
+      ).finally(() => {
         slot.lookupDone = true;
         closeIfUnused(accountSid, slot);
       }),
       lookupDone: false,
       waiters: 0,
+      trusted: false,
     };
     slots.set(accountSid, slot);
     return slot;
@@ -440,6 +458,7 @@ export function createTACInstanceCache<TContext = undefined>(
     verify: SignatureCheck | undefined
   ): Promise<TAC | undefined> {
     slot.waiters++;
+    if (!verify) slot.trusted = true;
     try {
       const lookup = await slot.lookup;
       if (!lookup) return undefined;

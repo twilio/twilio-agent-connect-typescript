@@ -267,6 +267,23 @@ describe('createTACInstanceCache', () => {
       expect(configure).toHaveBeenCalledTimes(1);
     });
 
+    it('does not back off after a failed lookup for a checked request', async () => {
+      resolver.mockRejectedValueOnce(new Error('throttled'));
+      const tenantsCache = makeCache();
+      await expect(tenantsCache.getTAC(A, () => false)).rejects.toThrow('throttled');
+      expect(await tenantsCache.getTAC(A, () => true)).toBeInstanceOf(TAC);
+    });
+
+    it('backs off after a failed lookup a trusted call shares', async () => {
+      resolver.mockRejectedValueOnce(new Error('down'));
+      const tenantsCache = makeCache();
+      const checked = tenantsCache.getTAC(A, () => true);
+      const trusted = tenantsCache.getTAC(A);
+      await expect(checked).rejects.toThrow('down');
+      await expect(trusted).rejects.toThrow('down');
+      await expect(tenantsCache.getTAC(A, () => true)).rejects.toThrow(/backing off/i);
+    });
+
     it('checks requests that arrive during the build', async () => {
       let finish!: () => void;
       configure.mockImplementationOnce(() => new Promise<void>(resolve => (finish = resolve)));
