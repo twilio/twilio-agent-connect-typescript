@@ -149,9 +149,12 @@ interface Lookup {
   context: unknown;
 }
 
-interface Build {
-  lookup: Lookup;
-  promise: Promise<TAC>;
+/** One attempt to load an account: a shared lookup, then at most one build. */
+interface Slot {
+  lookup: Promise<Lookup | undefined>;
+  lookupDone: boolean;
+  build?: Promise<TAC>;
+  waiters: number;
 }
 
 function requireNumber(name: string, value: number, min: number, integer = false): number {
@@ -229,8 +232,9 @@ export function createTACInstanceCache<TContext = undefined>(
   const tacLogger = options.logger ?? createLogger({ name: 'tac' });
 
   const entries = new Map<string, Entry>();
-  const lookups = new Map<string, Promise<Lookup | undefined>>();
-  const builds = new Map<string, Build>();
+  // The current generation's slot per account. Held until its build
+  // finishes, or until its last waiter leaves without starting one.
+  const slots = new Map<string, Slot>();
   const unknownUntil = new Map<string, number>();
   const failures = new Map<string, { retryAt: number; backoffMs: number }>();
   // Bumped by invalidate, so a build that started before it isn't cached.
@@ -360,16 +364,27 @@ export function createTACInstanceCache<TContext = undefined>(
     return { generation, config: { ...result.config, accountSid }, context: result.context };
   }
 
-  /** Resolve the account, sharing one resolver call between concurrent requests. */
-  function lookUpOnce(accountSid: string): Promise<Lookup | undefined> {
-    const inFlight = lookups.get(accountSid);
-    if (inFlight) return inFlight;
+  function closeSlot(accountSid: string, slot: Slot): void {
+    if (slots.get(accountSid) === slot) slots.delete(accountSid);
+  }
+
+  /** Close a slot no request can still build from: lookup done, no waiters, no build. */
+  function closeIfUnused(accountSid: string, slot: Slot): void {
+    if (slot.waiters === 0 && !slot.build && slot.lookupDone) closeSlot(accountSid, slot);
+  }
+
+  function openSlot(accountSid: string): Slot {
     const generation = generations.get(accountSid) ?? 0;
-    const promise = guarded(accountSid, generation, lookUp(accountSid, generation)).finally(() => {
-      if (lookups.get(accountSid) === promise) lookups.delete(accountSid);
-    });
-    lookups.set(accountSid, promise);
-    return promise;
+    const slot: Slot = {
+      lookup: guarded(accountSid, generation, lookUp(accountSid, generation)).finally(() => {
+        slot.lookupDone = true;
+        closeIfUnused(accountSid, slot);
+      }),
+      lookupDone: false,
+      waiters: 0,
+    };
+    slots.set(accountSid, slot);
+    return slot;
   }
 
   async function build(accountSid: string, lookup: Lookup): Promise<TAC> {
@@ -412,40 +427,30 @@ export function createTACInstanceCache<TContext = undefined>(
     return tac;
   }
 
-  function startBuild(accountSid: string, lookup: Lookup): Build {
-    const current: Build = {
-      lookup,
-      promise: guarded(accountSid, lookup.generation, build(accountSid, lookup)).finally(() => {
-        if (builds.get(accountSid) === current) builds.delete(accountSid);
-      }),
-    };
-    // An invalidated lookup still serves its own waiters, but no new requests.
-    if (isCurrent(accountSid, lookup.generation)) builds.set(accountSid, current);
-    return current;
+  function startBuild(accountSid: string, slot: Slot, lookup: Lookup): Promise<TAC> {
+    return guarded(accountSid, lookup.generation, build(accountSid, lookup)).finally(() =>
+      closeSlot(accountSid, slot)
+    );
   }
 
-  /** Check a request against the lookup, then join or start the build. */
-  function buildFor(
+  /** Wait on the slot's lookup, check the request against it, then join or start its build. */
+  async function joinSlot(
     accountSid: string,
-    lookup: Lookup | undefined,
+    slot: Slot,
     verify: SignatureCheck | undefined
   ): Promise<TAC | undefined> {
-    if (!lookup) return Promise.resolve(undefined);
-    // Per request, so a forged request can't fail a real one sharing the lookup.
-    if (verify && !verify(lookup.config.authToken)) return Promise.resolve(undefined);
-    // A request can start its own lookup in the moment between the shared
-    // lookup ending and its build starting, so join whatever that build made.
-    if (isCurrent(accountSid, lookup.generation)) {
-      const entry = entries.get(accountSid);
-      if (entry) {
-        entry.lastUsedAt = Date.now();
-        return Promise.resolve(entry.tac);
-      }
+    slot.waiters++;
+    try {
+      const lookup = await slot.lookup;
+      if (!lookup) return undefined;
+      // Per request, so a forged request can't fail a real one sharing the lookup.
+      if (verify && !verify(lookup.config.authToken)) return undefined;
+      slot.build ??= startBuild(accountSid, slot, lookup);
+      return await slot.build;
+    } finally {
+      slot.waiters--;
+      closeIfUnused(accountSid, slot);
     }
-    const inFlight = builds.get(accountSid);
-    return (
-      inFlight?.lookup.generation === lookup.generation ? inFlight : startBuild(accountSid, lookup)
-    ).promise;
   }
 
   function getTAC(accountSid: string, verify?: SignatureCheck): Promise<TAC | undefined> {
@@ -456,9 +461,6 @@ export function createTACInstanceCache<TContext = undefined>(
       entry.lastUsedAt = Date.now();
       return Promise.resolve(entry.tac);
     }
-
-    const inFlight = builds.get(accountSid);
-    if (inFlight) return buildFor(accountSid, inFlight.lookup, verify);
 
     const now = Date.now();
     const unknown = unknownUntil.get(accountSid);
@@ -474,13 +476,14 @@ export function createTACInstanceCache<TContext = undefined>(
       );
     }
 
-    return lookUpOnce(accountSid).then(lookup => buildFor(accountSid, lookup, verify));
+    return joinSlot(accountSid, slots.get(accountSid) ?? openSlot(accountSid), verify);
   }
 
   function invalidate(accountSid: string): void {
     generations.set(accountSid, (generations.get(accountSid) ?? 0) + 1);
-    lookups.delete(accountSid);
-    builds.delete(accountSid);
+    // Requests already waiting keep the old slot and share its build,
+    // which isn't cached.
+    slots.delete(accountSid);
     unknownUntil.delete(accountSid);
     failures.delete(accountSid);
     evict(accountSid, 'invalidate');
@@ -511,8 +514,7 @@ export function createTACInstanceCache<TContext = undefined>(
     for (const tac of draining) tac.shutdown({ flushAnalytics: false });
     entries.clear();
     draining.clear();
-    lookups.clear();
-    builds.clear();
+    slots.clear();
     await shutdownAnalytics();
   }
 

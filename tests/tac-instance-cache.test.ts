@@ -593,6 +593,24 @@ describe('createTACInstanceCache', () => {
   });
 
   describe('invalidate', () => {
+    it('makes requests sharing an invalidated lookup share one build', async () => {
+      let open!: () => void;
+      const gate = new Promise<void>(resolve => (open = resolve));
+      resolver.mockImplementation(async (accountSid: string) => {
+        await gate;
+        return { config: tenantConfig(accountSid), context: tenants.get(accountSid)! };
+      });
+      const tenantsCache = makeCache();
+      const waiters = [tenantsCache.getTAC(A), tenantsCache.getTAC(A), tenantsCache.getTAC(A)];
+      tenantsCache.invalidate(A);
+      open();
+      const [first, second, third] = await Promise.all(waiters);
+      expect(second).toBe(first);
+      expect(third).toBe(first);
+      expect(configure).toHaveBeenCalledTimes(1);
+      expect(tenantsCache.size).toBe(0);
+    });
+
     it('makes the next request build a fresh TAC with the new config', async () => {
       const tenantsCache = makeCache();
       const old = await tenantsCache.getTAC(A);
