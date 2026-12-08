@@ -167,7 +167,6 @@ describe('Conversation Intelligence Types', () => {
 
 describe('OperatorResultProcessor', () => {
   const getTestConfig = () => ({
-
     accountSid: 'ACtest123',
     authToken: 'test_token_123',
     apiKey: 'test_api_key',
@@ -421,7 +420,7 @@ describe('OperatorResultProcessor', () => {
       expect(result.error).toContain('Failed to create summaries');
     });
 
-    it('should process multiple profiles', async () => {
+    it('should write summaries only to customer profiles', async () => {
       mockAdapter.onPost(/\/ConversationSummaries$/).reply(200, {
         message: 'Summaries created',
       });
@@ -429,7 +428,6 @@ describe('OperatorResultProcessor', () => {
       const event = {
         accountId: 'AC123',
         conversationId: 'conv_123',
-        memoryStoreId: 'mem_service_01kbjqhhdpft0tbp21jt4ktbxg',
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
         },
@@ -445,7 +443,9 @@ describe('OperatorResultProcessor', () => {
             executionDetails: {
               participants: [
                 { type: 'CUSTOMER', profileId: 'profile_123' },
+                { type: 'CUSTOMER', profileId: 'profile_789' },
                 { type: 'AGENT', profileId: 'profile_456' },
+                { type: 'HUMAN_AGENT', profileId: 'profile_000' },
               ],
             },
           },
@@ -455,14 +455,22 @@ describe('OperatorResultProcessor', () => {
       const result = await processor.processEvent(event);
 
       expect(result.success).toBe(true);
-      expect(result.createdCount).toBe(2); // 1 summary x 2 profiles
+      expect(result.createdCount).toBe(2); // 1 summary x 2 customer profiles
+      expect(mockAdapter.history.post.map(r => r.url)).toEqual([
+        '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/ConversationSummaries',
+        '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_789/ConversationSummaries',
+      ]);
     });
 
-    it('should handle missing memory store ID', async () => {
+    it('should process an event without a memory store ID', async () => {
+      mockAdapter.onPost(/\/ConversationSummaries$/).reply(200, {
+        message: 'Summaries created',
+      });
+
       const event = {
         accountId: 'AC123',
         conversationId: 'conv_123',
-        // No memoryStoreId
+        // Rule Execution webhooks carry no memoryStoreId
         intelligenceConfiguration: {
           id: 'LY_CONFIG_123',
         },
@@ -470,10 +478,10 @@ describe('OperatorResultProcessor', () => {
           {
             id: 'result_123',
             operator: {
-              id: 'LY_OBS_456',
+              id: 'LY_SUM_789',
             },
             outputFormat: 'JSON',
-            result: { observations: ['test observation'] },
+            result: { summaries: ['test summary'] },
             dateCreated: '2024-01-15T10:00:00Z',
             executionDetails: {
               participants: [{ type: 'CUSTOMER', profileId: 'profile_123' }],
@@ -484,15 +492,146 @@ describe('OperatorResultProcessor', () => {
 
       const result = await processor.processEvent(event);
 
-      expect(result.success).toBe(false);
-      expect(result.error).toContain('No memory store ID');
+      expect(result.success).toBe(true);
+      expect(result.createdCount).toBe(1);
+    });
+
+    it('should process a Rule Execution webhook payload', async () => {
+      mockAdapter.onPost(/\/ConversationSummaries$/).reply(200, {
+        message: 'Summaries created',
+      });
+
+      // As Conversation Intelligence sends it: the Summary operator's TEXT result, and
+      // an agent participant with a null profileId
+      const event = {
+        accountId: 'AC123',
+        conversationId: 'conv_conversation_123',
+        intelligenceConfiguration: {
+          id: 'LY_CONFIG_123',
+          displayName: 'tac-test',
+          version: 3,
+          ruleId: 'intelligence_configurationrule_123',
+        },
+        operatorResults: [
+          {
+            id: 'intelligence_operatorresult_123',
+            operator: { id: 'LY_SUM_789', displayName: 'Summary', version: 6, parameters: {} },
+            outputFormat: 'TEXT',
+            result: { text: 'The customer asked to move their rental to Friday.' },
+            dateCreated: '2026-12-08T16:30:49.050540643Z',
+            referenceIds: ['CA123'],
+            executionDetails: {
+              trigger: { on: 'CONVERSATION_END', timestamp: '2026-12-08T16:30:36.374730850Z' },
+              communications: { first: 'conv_communication_1', last: 'conv_communication_9' },
+              channels: ['SMS', 'VOICE'],
+              participants: [
+                { id: 'conv_participant_1', profileId: 'profile_123', type: 'CUSTOMER' },
+                { id: 'conv_participant_2', profileId: null, type: 'AGENT' },
+              ],
+              resolvedContext: { memory: null, knowledge: null },
+            },
+            metadata: {
+              system: {
+                latencyMs: 12612,
+                resolvedModel: 'gpt-6-luna',
+                inputCharacters: 1343,
+                outputCharacters: 224,
+                inputTruncated: false,
+              },
+            },
+          },
+        ],
+      };
+
+      const result = await processor.processEvent(event);
+
+      expect(result).toMatchObject({ success: true, skipped: false, createdCount: 1 });
+      expect(mockAdapter.history.post[0]!.url).toContain('/Profiles/profile_123/');
+      expect(JSON.parse(mockAdapter.history.post[0]!.data as string)).toEqual({
+        summaries: [
+          {
+            content: 'The customer asked to move their rental to Friday.',
+            conversationId: 'conv_conversation_123',
+            occurredAt: '2026-12-08T16:30:49.050540643Z',
+            source: 'conversation-intelligence',
+          },
+        ],
+      });
+    });
+  });
+
+  describe('summary content by outputFormat', () => {
+    const summaryEvent = (outputFormat: string, result: unknown) => ({
+      accountId: 'AC123',
+      conversationId: 'conv_123',
+      intelligenceConfiguration: { id: 'LY_CONFIG_123' },
+      operatorResults: [
+        {
+          id: 'result_123',
+          operator: { id: 'LY_SUM_789' },
+          outputFormat,
+          result,
+          dateCreated: '2024-01-15T10:00:00Z',
+          executionDetails: {
+            participants: [{ type: 'CUSTOMER', profileId: 'profile_123' }],
+          },
+        },
+      ],
+    });
+
+    const postedContents = (): string[] =>
+      mockAdapter.history.post.flatMap(r =>
+        (JSON.parse(r.data as string) as { summaries: Array<{ content: string }> }).summaries.map(
+          s => s.content
+        )
+      );
+
+    beforeEach(() => {
+      mockAdapter.onPost(/\/ConversationSummaries$/).reply(200, { message: 'ok' });
+    });
+
+    it.each([
+      ['TEXT', { text: 'One summary' }, ['One summary']],
+      [
+        'JSON',
+        { summaries: ['First', { summary: 'Second' }, '', { summary: ' ' }] },
+        ['First', 'Second'],
+      ],
+      ['JSON', { summary: 'One summary' }, ['One summary']],
+      ['JSON', { topic: 'refund', urgent: true }, ['{"topic":"refund","urgent":true}']],
+      ['CLASSIFICATION', { label: 'billing' }, ['billing']],
+      [
+        'EXTRACTION',
+        { entities: [{ text: 'Friday', label: 'date' }] },
+        ['[{"text":"Friday","label":"date"}]'],
+      ],
+    ])('stores a %s result %j as %j', async (outputFormat, result, expected) => {
+      const processed = await processor.processEvent(summaryEvent(outputFormat, result));
+
+      expect(processed).toMatchObject({ success: true, createdCount: expected.length });
+      expect(postedContents()).toEqual(expected);
+    });
+
+    it.each([
+      ['TEXT', { text: '  ' }],
+      ['TEXT', null],
+      ['JSON', {}],
+      ['JSON', { summaries: [] }],
+      ['CLASSIFICATION', { label: '' }],
+      ['EXTRACTION', { entities: [] }],
+      ['TEXT', 'a bare string'],
+      ['UNKNOWN_FORMAT', { text: 'not a known format' }],
+    ])('skips a %s result %j with no content', async (outputFormat, result) => {
+      const processed = await processor.processEvent(summaryEvent(outputFormat, result));
+
+      expect(processed).toMatchObject({ success: true, skipped: true, createdCount: 0 });
+      expect(mockAdapter.history.post.length).toBe(0);
     });
   });
 });
 
 describe('Memory Client Write Methods', () => {
   const getTestConfig = () => ({
-
     accountSid: 'ACtest123',
     authToken: 'test_token_123',
     apiKey: 'test_api_key',
@@ -520,7 +659,9 @@ describe('Memory Client Write Methods', () => {
     it('should create observation successfully with a wrapped body', async () => {
       const mockResponse = { message: 'Observations created' };
       mockAdapter
-        .onPost('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/Observations')
+        .onPost(
+          '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/Observations'
+        )
         .reply(200, mockResponse);
 
       const result = await memoryClient.createObservation(
@@ -551,14 +692,13 @@ describe('Memory Client Write Methods', () => {
 
     it('should handle API errors', async () => {
       mockAdapter
-        .onPost('/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/Observations')
+        .onPost(
+          '/v1/Stores/mem_service_01kbjqhhdpft0tbp21jt4ktbxg/Profiles/profile_123/Observations'
+        )
         .reply(500, { error: 'Internal Server Error' });
 
       await expect(
-        memoryClient.createObservation(
-          'profile_123',
-          'Test observation'
-        )
+        memoryClient.createObservation('profile_123', 'Test observation')
       ).rejects.toThrow('Failed to create observation');
     });
   });
@@ -572,17 +712,14 @@ describe('Memory Client Write Methods', () => {
         )
         .reply(200, mockResponse);
 
-      const result = await memoryClient.createConversationSummaries(
-        'profile_123',
-        [
-          {
-            content: 'Customer requested a refund',
-            conversationId: 'conv_123',
-            occurredAt: '2024-01-15T10:00:00Z',
-            source: 'conversation-intelligence',
-          },
-        ]
-      );
+      const result = await memoryClient.createConversationSummaries('profile_123', [
+        {
+          content: 'Customer requested a refund',
+          conversationId: 'conv_123',
+          occurredAt: '2024-01-15T10:00:00Z',
+          source: 'conversation-intelligence',
+        },
+      ]);
 
       expect(result).toEqual(mockResponse);
       expect(mockAdapter.history.post.length).toBe(1);
@@ -599,16 +736,13 @@ describe('Memory Client Write Methods', () => {
         .reply(500, { error: 'Internal Server Error' });
 
       await expect(
-        memoryClient.createConversationSummaries(
-          'profile_123',
-          [
-            {
-              content: 'Test summary',
-              conversationId: 'conv_123',
-              occurredAt: '2024-01-15T10:00:00Z',
-            },
-          ]
-        )
+        memoryClient.createConversationSummaries('profile_123', [
+          {
+            content: 'Test summary',
+            conversationId: 'conv_123',
+            occurredAt: '2024-01-15T10:00:00Z',
+          },
+        ])
       ).rejects.toThrow('Failed to create conversation summaries');
     });
   });
