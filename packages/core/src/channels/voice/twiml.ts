@@ -1,4 +1,4 @@
-import type { TACConfig } from '../../lib/config';
+import { tagCallbackUrl, type TACConfig } from '../../lib/config';
 import type { Logger } from '../../lib/logger';
 
 /**
@@ -44,6 +44,12 @@ export abstract class TwiMLBuilderBase<TChannelConfig = unknown> {
   protected readonly tacConfig: TACConfig;
   protected readonly channelConfig: TChannelConfig;
   protected readonly logger: Logger;
+
+  /**
+   * Whether the provider's WebSocket URL may carry a query string. Media
+   * Streams' `<Stream url>` rejects one, so it opts out of `accountSid` tagging.
+   */
+  protected readonly websocketUrlTakesQuery: boolean = true;
 
   constructor(tacConfig: TACConfig, channelConfig: TChannelConfig, logger: Logger) {
     this.tacConfig = tacConfig;
@@ -99,7 +105,8 @@ export abstract class TwiMLBuilderBase<TChannelConfig = unknown> {
     if (!domain) {
       return undefined;
     }
-    return `wss://${domain}${this.tacConfig.voiceWebsocketPath}`;
+    const url = `wss://${domain}${this.tacConfig.voiceWebsocketPath}`;
+    return this.websocketUrlTakesQuery ? tagCallbackUrl(this.tacConfig, url) : url;
   }
 
   /**
@@ -113,7 +120,7 @@ export abstract class TwiMLBuilderBase<TChannelConfig = unknown> {
   protected defaultActionUrl(): string | undefined {
     const domain = this.tacConfig.voiceCallbackDomain;
     if (domain) {
-      return `https://${domain}${this.tacConfig.voiceActionPath}`;
+      return tagCallbackUrl(this.tacConfig, `https://${domain}${this.tacConfig.voiceActionPath}`);
     }
     return undefined;
   }

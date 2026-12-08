@@ -16,7 +16,7 @@ export type {
 } from './lib/tac';
 
 // Configuration management
-export { TACConfig } from './lib/config';
+export { TACConfig, callEventPathFor } from './lib/config';
 
 // Logger
 export { createLogger } from './lib/logger';
