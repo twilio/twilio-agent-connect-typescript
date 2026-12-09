@@ -623,13 +623,30 @@ describe('OperatorResultProcessor', () => {
       ['CLASSIFICATION', { label: '' }],
       ['EXTRACTION', { entities: [] }],
       ['TEXT', 'a bare string'],
-      ['UNKNOWN_FORMAT', { text: 'not a known format' }],
     ])('skips a %s result %j with no content', async (outputFormat, result) => {
       const processed = await processor.processEvent(summaryEvent(outputFormat, result));
 
       expect(processed).toMatchObject({ success: true, skipped: true, createdCount: 0 });
       expect(mockAdapter.history.post.length).toBe(0);
     });
+
+    it.each(['GENERATION', 'text', 'UNKNOWN_FORMAT'])(
+      'skips and warns about the unsupported output format %s',
+      async outputFormat => {
+        const warn = vi.spyOn((processor as any).logger, 'warn');
+
+        const processed = await processor.processEvent(
+          summaryEvent(outputFormat, { text: 'Some summary' })
+        );
+
+        expect(processed).toMatchObject({ success: true, skipped: true, createdCount: 0 });
+        expect(mockAdapter.history.post.length).toBe(0);
+        expect(warn).toHaveBeenCalledWith(
+          expect.objectContaining({ output_format: outputFormat }),
+          'Skipping operator result with an unsupported output format'
+        );
+      }
+    );
   });
 });
 

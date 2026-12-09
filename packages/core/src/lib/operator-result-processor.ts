@@ -29,6 +29,14 @@ function extractProfileIds(operatorResult: OperatorResult): string[] {
   return profileIds;
 }
 
+/** The `outputFormat` values of the Intelligence v3 API, matched exactly. */
+const OUTPUT_FORMATS: ReadonlySet<string> = new Set([
+  'TEXT',
+  'JSON',
+  'CLASSIFICATION',
+  'EXTRACTION',
+]);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -247,6 +255,20 @@ export class OperatorResultProcessor {
         success: true,
         skipped: true,
         skipReason: `Operator ${operatorSid} is not configured for processing`,
+        createdCount: 0,
+      };
+    }
+
+    if (!OUTPUT_FORMATS.has(operatorResult.outputFormat)) {
+      this.logger.warn(
+        { operator_sid: operatorSid, output_format: operatorResult.outputFormat },
+        'Skipping operator result with an unsupported output format'
+      );
+      return {
+        success: true,
+        eventType: 'summary',
+        skipped: true,
+        skipReason: `Unsupported output format: ${operatorResult.outputFormat}`,
         createdCount: 0,
       };
     }
