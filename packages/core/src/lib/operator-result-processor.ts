@@ -9,17 +9,18 @@ import { MemoryClient } from '../clients/memory';
 import { Logger, createLogger, withScrubbing } from './logger';
 
 /**
- * Extract profile IDs from operator result execution details
+ * Extract the Memory profile IDs a summary is written to: CUSTOMER participants'
+ * only, so agents never get customer conversation summaries.
  *
  * @param operatorResult - The operator result to extract profile IDs from
- * @returns Array of profile IDs found in participants
+ * @returns Profile IDs of the customer participants
  */
 function extractProfileIds(operatorResult: OperatorResult): string[] {
   const profileIds: string[] = [];
 
   if (operatorResult.executionDetails?.participants) {
     for (const participant of operatorResult.executionDetails.participants) {
-      if (participant.profileId) {
+      if (participant.type === 'CUSTOMER' && participant.profileId) {
         profileIds.push(participant.profileId);
       }
     }
@@ -28,51 +29,81 @@ function extractProfileIds(operatorResult: OperatorResult): string[] {
   return profileIds;
 }
 
-/**
- * Generate content string from operator result
- *
- * @param operatorResult - The operator result to generate content from
- * @returns Content string or undefined if result is empty
- */
-function generateContent(operatorResult: OperatorResult): string | undefined {
-  const result = operatorResult.result;
+/** The `outputFormat` values of the Intelligence v3 API, matched exactly. */
+const OUTPUT_FORMATS: ReadonlySet<string> = new Set([
+  'TEXT',
+  'JSON',
+  'CLASSIFICATION',
+  'EXTRACTION',
+]);
 
-  if (result === null || result === undefined) {
-    return undefined;
-  }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
-  if (typeof result === 'string') {
-    return result.trim() || undefined;
-  }
-
-  // For objects/arrays, stringify them
-  const jsonString = JSON.stringify(result);
-  return jsonString === '{}' || jsonString === '[]' ? undefined : jsonString;
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
 }
 
 /**
- * Parse summaries content from JSON result
- *
- * Expects format: { "summaries": ["summary1", "summary2", ...] }
- *
- * @param jsonContent - JSON string to parse
- * @returns Array of summary strings
+ * Read summaries from a JSON result, whose fields are the operator's `outputSchema`:
+ * `{ "summaries": [...] }` (strings or `{ "summary": "..." }` objects) gives one
+ * summary per entry and `{ "summary": "..." }` one summary; blank entries and a
+ * blank `summary` give none. Any other non-empty object is stored whole, as its
+ * JSON text.
  */
-function parseSummariesContent(jsonContent: string): string[] {
-  try {
-    const parsed = JSON.parse(jsonContent) as unknown;
+function summariesFromJson(result: Record<string, unknown>): string[] {
+  if (Array.isArray(result.summaries)) {
+    return result.summaries
+      .map(item => nonEmptyString(isRecord(item) ? item.summary : item))
+      .filter((s): s is string => s !== undefined);
+  }
 
-    if (typeof parsed === 'object' && parsed !== null && 'summaries' in parsed) {
-      const summaries = parsed.summaries;
-      if (Array.isArray(summaries)) {
-        return summaries.filter((s): s is string => typeof s === 'string' && s.trim() !== '');
-      }
-    }
+  if (typeof result.summary === 'string') {
+    const single = nonEmptyString(result.summary);
+    return single ? [single] : [];
+  }
 
-    return [];
-  } catch {
+  return Object.keys(result).length > 0 ? [JSON.stringify(result)] : [];
+}
+
+/**
+ * Extract the summaries to store from an operator result. `result` takes the
+ * shape its `outputFormat` gives it in the Intelligence v3 API:
+ *
+ * - `TEXT`: `{ text }`, stored as one summary
+ * - `JSON`: an object following the operator's `outputSchema` (see `summariesFromJson`)
+ * - `CLASSIFICATION`: `{ label }`, stored as one summary
+ * - `EXTRACTION`: `{ entities: [{ text, label }] }`, stored as the entities' JSON text
+ *
+ * @param operatorResult - The operator result to read
+ * @returns The summaries to store; empty when the result has no content
+ */
+function extractSummaries(operatorResult: OperatorResult): string[] {
+  const { result } = operatorResult;
+  if (!isRecord(result)) {
     return [];
   }
+
+  let content: string | undefined;
+  switch (operatorResult.outputFormat) {
+    case 'TEXT':
+      content = nonEmptyString(result.text);
+      break;
+    case 'JSON':
+      return summariesFromJson(result);
+    case 'CLASSIFICATION':
+      content = nonEmptyString(result.label);
+      break;
+    case 'EXTRACTION':
+      content =
+        Array.isArray(result.entities) && result.entities.length > 0
+          ? JSON.stringify(result.entities)
+          : undefined;
+      break;
+  }
+
+  return content ? [content] : [];
 }
 
 /**
@@ -134,36 +165,8 @@ export class OperatorResultProcessor {
       };
     }
 
-    // Check for memory store ID and verify it matches the client's store ID
-    if (!event.memoryStoreId) {
-      this.logger.warn({ conversation_id: event.conversationId }, 'No memory store ID in event');
-      return {
-        success: false,
-        skipped: false,
-        error: 'No memory store ID provided in event',
-        createdCount: 0,
-      };
-    }
-
-    const clientStoreId = this.memoryClient.getStoreId();
-    if (event.memoryStoreId !== clientStoreId) {
-      this.logger.debug(
-        {
-          conversation_id: event.conversationId,
-          event_store_id: event.memoryStoreId,
-          client_store_id: clientStoreId,
-        },
-        'Skipping event from different memory store'
-      );
-      return {
-        success: true,
-        skipped: true,
-        skipReason: `Event from different memory store: ${event.memoryStoreId} (expected ${clientStoreId})`,
-        createdCount: 0,
-      };
-    }
-
-    // Process each operator result
+    // Process each operator result. Rule Execution webhooks carry no memory store ID,
+    // so summaries are written to the Memory client's own store.
     const results: OperatorProcessingResult[] = [];
 
     for (const operatorResult of event.operatorResults) {
@@ -256,16 +259,30 @@ export class OperatorResultProcessor {
       };
     }
 
-    // Generate content from operator result
-    const content = generateContent(operatorResult);
+    if (!OUTPUT_FORMATS.has(operatorResult.outputFormat)) {
+      this.logger.warn(
+        { operator_sid: operatorSid, output_format: operatorResult.outputFormat },
+        'Skipping operator result with an unsupported output format'
+      );
+      return {
+        success: true,
+        eventType: 'summary',
+        skipped: true,
+        skipReason: `Unsupported output format: ${operatorResult.outputFormat}`,
+        createdCount: 0,
+      };
+    }
 
-    if (!content) {
+    const summaries = extractSummaries(operatorResult);
+
+    if (summaries.length === 0) {
       this.logger.debug(
-        { operator_sid: operatorSid },
+        { operator_sid: operatorSid, output_format: operatorResult.outputFormat },
         'Skipping operator result with empty content'
       );
       return {
         success: true,
+        eventType: 'summary',
         skipped: true,
         skipReason: 'Operator result has empty content',
         createdCount: 0,
@@ -288,7 +305,7 @@ export class OperatorResultProcessor {
       };
     }
 
-    return this.processSummaryEvent(event, operatorResult, content, profileIds);
+    return this.processSummaryEvent(event, operatorResult, summaries, profileIds);
   }
 
   /**
@@ -297,26 +314,9 @@ export class OperatorResultProcessor {
   private async processSummaryEvent(
     event: OperatorResultEvent,
     operatorResult: OperatorResult,
-    content: string,
+    summaries: string[],
     profileIds: string[]
   ): Promise<OperatorProcessingResult> {
-    // Parse summaries from JSON content
-    const summaries = parseSummariesContent(content);
-
-    if (summaries.length === 0) {
-      this.logger.debug(
-        { operator_sid: operatorResult.operator.id },
-        'No summaries found in content'
-      );
-      return {
-        success: true,
-        eventType: 'summary',
-        skipped: true,
-        skipReason: 'No summaries found in operator result content',
-        createdCount: 0,
-      };
-    }
-
     let createdCount = 0;
 
     // Create summaries for each profile
