@@ -175,6 +175,17 @@ const MESSAGING_CHANNEL_TYPES = ['sms', 'rcs', 'chat', 'whatsapp'] as const;
 /** One 403 body for a bad signature and an unknown account, so callers can't probe for tenants. */
 const FORBIDDEN_BODY = { error: 'Invalid webhook signature' };
 
+/** How long a SIGINT/SIGTERM shutdown waits for live WebSockets (calls) to close. */
+const WEBSOCKET_DRAIN_TIMEOUT_MS = 30_000;
+
+/**
+ * Hard limit `fastify-graceful-shutdown` puts on a signal shutdown before it
+ * exits the process with code 1. It must outlast the WebSocket drain plus the
+ * analytics flush (bounded at 5 s) and `fastify.close()`; the plugin's own
+ * 10 s default would kill the process mid-drain.
+ */
+const SIGNAL_SHUTDOWN_TIMEOUT_MS = WEBSOCKET_DRAIN_TIMEOUT_MS + 10_000;
+
 /**
  * Default server configuration
  */
@@ -1007,7 +1018,7 @@ export class TACServer {
         await this.fastify.register(websocket);
       }
       if (!this.fastify.hasDecorator('gracefulShutdown')) {
-        await this.fastify.register(gracefulShutdown);
+        await this.fastify.register(gracefulShutdown, { timeout: SIGNAL_SHUTDOWN_TIMEOUT_MS });
       }
 
       // Replace the default JSON parser with one that stores the raw body string,
@@ -1039,8 +1050,11 @@ export class TACServer {
         await this.waitForWebSocketsToClose();
 
         if (this.single) {
-          // Shutdown TAC (cleans up channel state)
-          this.single.tac.shutdown();
+          // Shutdown TAC (cleans up channel state), then flush analytics here:
+          // TAC.shutdown() doesn't wait for the flush, and the plugin exits the
+          // process as soon as this handler and fastify.close() finish.
+          this.single.tac.shutdown({ flushAnalytics: false });
+          await shutdownAnalytics();
         } else {
           // Tenant TACs belong to the app (or its createTACInstanceCache);
           // only the process-wide analytics client is the server's to flush.
@@ -1081,7 +1095,7 @@ export class TACServer {
   /**
    * Wait for all WebSocket connections to close
    */
-  private async waitForWebSocketsToClose(timeoutMs = 30000): Promise<void> {
+  private async waitForWebSocketsToClose(timeoutMs = WEBSOCKET_DRAIN_TIMEOUT_MS): Promise<void> {
     const wsServer = this.fastify.websocketServer;
     if (!wsServer || wsServer.clients.size === 0) {
       return;
