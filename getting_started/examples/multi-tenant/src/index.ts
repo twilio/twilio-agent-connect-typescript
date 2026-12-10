@@ -15,12 +15,14 @@
  *    TAC. Unknown accounts get the same 403 as a bad signature.
  * 3. Channels and callbacks are set up per account in `configureTACInstance`.
  *
- * Tenants come from `tenants.json` (copy `tenants.example.json`). In
- * production, look them up in your database or secrets store instead.
+ * Tenants come from `tenants.json` (copy `tenants.example.json`), or the file
+ * named by `TENANTS_FILE`. In production, look them up in your database or
+ * secrets store instead.
  */
 
 import { readFileSync } from 'node:fs';
 import { config as loadEnv } from 'dotenv';
+import { z } from 'zod';
 import {
   createTACInstanceCache,
   SMSChannel,
@@ -31,22 +33,27 @@ import {
 
 loadEnv({ path: '../.env' });
 
-interface Tenant {
-  name: string;
-  greeting: string;
-  config: Omit<TACConfigInput, 'accountSid'>;
-}
+// Each tenant's `config` is validated by the cache when its TAC is built.
+const TenantSchema = z.object({
+  name: z.string(),
+  greeting: z.string(),
+  config: z.looseObject({ conversationConfigurationId: z.string().optional() }),
+});
+type Tenant = z.infer<typeof TenantSchema>;
 
 const tenantsFile = process.env.TENANTS_FILE ?? './tenants.json';
-const tenants = JSON.parse(readFileSync(tenantsFile, 'utf8')) as Record<string, Tenant>;
+const tenants = z
+  .record(z.string(), TenantSchema)
+  .parse(JSON.parse(readFileSync(tenantsFile, 'utf8')));
 const voicePublicDomain = process.env.TWILIO_VOICE_PUBLIC_DOMAIN;
 
 const tacs = createTACInstanceCache<Tenant>({
   getTACConfigurationForAccountSid: accountSid => {
     const tenant = tenants[accountSid];
     if (!tenant) return undefined;
+    const config = tenant.config as Omit<TACConfigInput, 'accountSid'>;
     return {
-      config: { ...tenant.config, ...(voicePublicDomain && { voicePublicDomain }) },
+      config: { ...config, ...(voicePublicDomain && { voicePublicDomain }) },
       context: tenant,
     };
   },
@@ -77,6 +84,8 @@ console.log(
 );
 
 const server = new TACServer({ getTAC: tacs.getTAC });
+// Runs once the server has closed and its calls have drained.
+server.fastify.addHook('onClose', () => tacs.shutdown());
 
 server.start().catch(error => {
   console.error('Failed to start server:', error);

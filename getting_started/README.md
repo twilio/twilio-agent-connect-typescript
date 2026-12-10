@@ -67,6 +67,7 @@ TAC includes examples for different integration approaches, all under `examples/
 - **[`voice-call-events/`](examples/voice-call-events/)** — Answering machine detection, recording, and call disposition on outbound calls — hang up on voicemail, track which calls went unreached
 - **[`voice-dtmf/`](examples/voice-dtmf/)** — Keypad input over ConversationRelay: collect an account number digit by digit and hand it to the agent as context
 - **[`voice-twiml-customization/`](examples/voice-twiml-customization/)** — Customize ConversationRelay TwiML attributes per call
+- **[`multi-tenant/`](examples/multi-tenant/)** — One server answering webhooks for several Twilio accounts, one TAC per account
 
 ## Step 3: Run an Example
 
