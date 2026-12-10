@@ -198,6 +198,16 @@ function stripTrailingSlash(path: string): string {
 /** What the voice channel's webhook handlers hand back for a reply. */
 type CallEventResult = { status: number; content: string; contentType: string };
 
+/** A request URL's path, without the query and percent-decoded where possible. */
+function requestPath(url: string): string {
+  const path = url.split('?')[0] ?? '';
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 /**
  * Batteries-included Fastify server for TAC
  *
@@ -467,7 +477,7 @@ export class TACServer {
 
     if (!isValid) {
       this.fastify.log.warn(
-        { url, accountSid, hasSignature: !!signature },
+        { path: requestPath(request.url), accountSid, hasSignature: !!signature },
         'Invalid Twilio webhook signature'
       );
     }
@@ -527,13 +537,13 @@ export class TACServer {
     try {
       tac = await this.getTAC!(accountSid, verify);
     } catch (err) {
-      this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'getTAC failed');
+      this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'TAC lookup failed');
       return 'unavailable';
     }
     if (tac && tac.getConfig().accountSid !== accountSid) {
       this.fastify.log.error(
         { accountSid, returnedAccountSid: tac.getConfig().accountSid },
-        "getTAC returned another account's TAC"
+        "TAC lookup returned another account's TAC"
       );
       return 'wrong-account';
     }
@@ -562,13 +572,14 @@ export class TACServer {
 
     const resolved = this.requestAccountSid(request);
     if (!('accountSid' in resolved)) {
-      this.fastify.log.warn({ url: request.url }, resolved.reason);
+      this.fastify.log.warn({ path: requestPath(request.url) }, resolved.reason);
       await reply
         .code(resolved.status)
         .send(resolved.status === 403 ? FORBIDDEN_BODY : { error: resolved.reason });
       return;
     }
     const { accountSid } = resolved;
+    request.log = request.log.child({ accountSid });
 
     const verify = memoized(authToken =>
       this.isValidRequestSignature(request, authToken, accountSid)
@@ -596,7 +607,7 @@ export class TACServer {
     if (mismatch) {
       this.fastify.log.error(
         { accountSid, field: mismatch },
-        `Tenant TAC's ${mismatch} differs from the server's`
+        "Tenant TAC's voice path differs from the server's"
       );
       await reply.code(500).send({ error: 'Internal server error' });
       return;
@@ -604,6 +615,7 @@ export class TACServer {
     // So the callbacks this TAC mints (voice WebSocket, `<Connect action>`,
     // call events) name the tenant they belong to.
     tac.enableAccountSidInCallbackUrls();
+    tac.tagLogsWithAccountSid();
 
     this.requestTargets.set(request, {
       target: targetFor(tac),
@@ -764,10 +776,14 @@ export class TACServer {
       }
       const voiceChannel = tac.getChannel<VoiceChannel>('voice');
       if (!voiceChannel) {
-        this.fastify.log.error({ accountSid }, 'WebSocket for a tenant with no voice channel');
+        this.fastify.log.error(
+          { accountSid },
+          'WebSocket for a tenant whose voice channel is missing or misconfigured'
+        );
         socket.terminate();
         return;
       }
+      tac.tagLogsWithAccountSid();
 
       this.connectVoiceSocket(socket, tac, voiceChannel);
       for (const [data, isBinary] of buffered) {
@@ -809,7 +825,7 @@ export class TACServer {
             channel
               .processWebhook(request.body, idempotencyToken)
               .catch((err: unknown) => {
-                this.fastify.log.error(
+                request.log.error(
                   { err, channel: channel.channelType },
                   'Webhook processing error'
                 );
@@ -847,9 +863,7 @@ export class TACServer {
 
           await reply.type('application/xml').send(twiml);
         } catch (error) {
-          this.fastify.log.error(
-            'TwiML generation error: ' + (error instanceof Error ? error.message : String(error))
-          );
+          request.log.error({ err: error }, 'TwiML generation error');
           await reply.code(500).send({
             error: 'Internal server error',
             message: error instanceof Error ? error.message : String(error),
@@ -881,10 +895,7 @@ export class TACServer {
 
           await reply.code(result.status).type(result.contentType).send(result.content);
         } catch (error) {
-          this.fastify.log.error(
-            'ConversationRelay callback error: ' +
-              (error instanceof Error ? error.message : String(error))
-          );
+          request.log.error({ err: error }, 'ConversationRelay callback error');
           await reply.code(500).send({ error: 'Internal server error' });
         }
       })
@@ -920,10 +931,7 @@ export class TACServer {
 
             await reply.code(result.status).type(result.contentType).send(result.content);
           } catch (error) {
-            this.fastify.log.error(
-              `Call ${kind} callback error: ` +
-                (error instanceof Error ? error.message : String(error))
-            );
+            request.log.error({ err: error }, `Call ${kind} callback error`);
             await reply.code(500).send({ error: 'Internal server error' });
           }
         })
@@ -962,25 +970,25 @@ export class TACServer {
           }
 
           try {
-            this.fastify.log.info('Processing Conversation Intelligence webhook');
+            request.log.info('Processing Conversation Intelligence webhook');
             const result = await tac.processCintelEvent(request.body);
 
             if (result.success) {
               if (result.skipped) {
-                this.fastify.log.debug({ reason: result.skipReason }, 'CI event skipped');
+                request.log.debug({ reason: result.skipReason }, 'CI event skipped');
               } else {
-                this.fastify.log.info(
+                request.log.info(
                   { eventType: result.eventType, createdCount: result.createdCount },
                   'CI event processed'
                 );
               }
             } else {
-              this.fastify.log.error({ error: result.error }, 'CI event processing failed');
+              request.log.error({ error: result.error }, 'CI event processing failed');
             }
 
             await reply.send(result);
           } catch (error) {
-            this.fastify.log.error(
+            request.log.error(
               'CI webhook error: ' + (error instanceof Error ? error.message : String(error))
             );
             await reply.code(500).send({

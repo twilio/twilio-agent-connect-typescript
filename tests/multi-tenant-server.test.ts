@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import twilio from 'twilio';
 import WebSocket from 'ws';
 import { createHash } from 'node:crypto';
+import { Writable } from 'node:stream';
+import pino from 'pino';
 import { TAC, VoiceChannel, SMSChannel, createTACInstanceCache } from '@twilio/tac-core';
 import { TACServer } from '@twilio/tac-server';
 import { createTestTAC } from './helpers/tac';
@@ -38,6 +40,18 @@ async function voiceTenant(accountSid: string, overrides: Record<string, unknown
   const voice = new VoiceChannel(tac);
   tac.registerChannel(voice);
   return { tac, voice };
+}
+
+/** A pino logger whose records are parsed into `records`. */
+function recordingLogger(): { logger: pino.Logger; records: Array<Record<string, unknown>> } {
+  const records: Array<Record<string, unknown>> = [];
+  const stream = new Writable({
+    write(chunk, _encoding, cb) {
+      records.push(JSON.parse(String(chunk)) as Record<string, unknown>);
+      cb();
+    },
+  });
+  return { logger: pino({ level: 'debug' }, stream), records };
 }
 
 function signForm(authToken: string, url: string, params: Record<string, string>): string {
@@ -199,7 +213,11 @@ describe('TACServer multi-tenant mode', () => {
       const error = vi.spyOn(s.fastify.log, 'error');
       const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
       expect(res.status).toBe(503);
-      expect(error.mock.calls.some(call => JSON.stringify(call).includes(A))).toBe(true);
+      const failed = error.mock.calls.find(call => call[1] === 'TAC lookup failed');
+      expect(failed?.[0]).toMatchObject({
+        accountSid: A,
+        err: expect.objectContaining({ message: 'db down' }),
+      });
     });
 
     it('returns 500 when the tenant TAC has no voice channel', async () => {
@@ -217,7 +235,10 @@ describe('TACServer multi-tenant mode', () => {
       const error = vi.spyOn(s.fastify.log, 'error');
       const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
       expect(res.status).toBe(500);
-      expect(JSON.stringify(error.mock.calls)).toContain('voiceWebsocketPath');
+      const logged = error.mock.calls.find(
+        call => call[1] === "Tenant TAC's voice path differs from the server's"
+      );
+      expect(logged?.[0]).toMatchObject({ accountSid: A, field: 'voiceWebsocketPath' });
     });
 
     it("returns 500 when getTAC returns another account's TAC", async () => {
@@ -228,6 +249,37 @@ describe('TACServer multi-tenant mode', () => {
       const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
       expect(res.status).toBe(500);
       expect(JSON.stringify(error.mock.calls)).toContain('another account');
+    });
+
+    it('tags route handler logs with the accountSid', async () => {
+      const { logger, records } = recordingLogger();
+      vi.spyOn(tenants.get(A)!.voice, 'handleIncomingCall').mockRejectedValue(
+        new Error('handler broke')
+      );
+      await start({ fastify: { loggerInstance: logger } });
+      await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      const failed = records.find(r => r.msg === 'TwiML generation error');
+      expect(failed).toMatchObject({ accountSid: A, err: { message: 'handler broke' } });
+    });
+
+    it("tags a custom getTAC TAC's logs from its first request on", async () => {
+      const { logger, records } = recordingLogger();
+      const tac = await TAC.create({ config: tenantConfig(A), logger });
+      const voice = new VoiceChannel(tac);
+      tac.registerChannel(voice);
+      getTAC.mockResolvedValue(tac);
+      await start();
+
+      tac.logger.info('before');
+      await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      tac.logger.info('from tac');
+      (voice as unknown as { logger: pino.Logger }).logger.info('from channel');
+
+      const tagged = (msg: string): unknown => records.find(r => r.msg === msg)?.accountSid;
+      expect(tagged('before')).toBeUndefined();
+      expect(tagged('from tac')).toBe(A);
+      expect(tagged('from channel')).toBe(A);
+      tac.shutdown({ flushAnalytics: false });
     });
 
     it('tags the callback URLs of a TAC built without the cache', async () => {
@@ -280,6 +332,37 @@ describe('TACServer multi-tenant mode', () => {
       );
       expect(res.status).toBe(403);
       expect(getTAC).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['/twilio/call-events/status', 'handleCallStatusEvent', 'Call status callback error'],
+      ['/twilio/call-events/amd', 'handleAmdEvent', 'Call amd callback error'],
+      ['/twilio/call-events/recording', 'handleRecordingEvent', 'Call recording callback error'],
+      [
+        '/conversation-relay-callback',
+        'handleTwilioProviderCallback',
+        'ConversationRelay callback error',
+      ],
+    ] as const)('logs a failing voice callback on %s by route', async (path, handler, message) => {
+      const { logger, records } = recordingLogger();
+      vi.spyOn(tenants.get(A)!.voice, handler).mockRejectedValue(new Error('handler broke'));
+      await start({ fastify: { loggerInstance: logger } });
+      await postForm(path, { AccountSid: A, CallSid: 'CA1' }, token(A));
+      const failed = records.find(r => r.msg === message);
+      expect(failed).toMatchObject({ accountSid: A, err: { message: 'handler broke' } });
+    });
+
+    it('logs a rejection with its path and no query', async () => {
+      const { logger, records } = recordingLogger();
+      await start({ fastify: { loggerInstance: logger } });
+      await postForm(`/twiml?accountSid=${B}`, { AccountSid: A, CallSid: 'CA1' }, token(B));
+      await postForm(`/twiml?accountSid=${A}`, { AccountSid: A, CallSid: 'CA1' }, token(B));
+      const differ = records.find(r => r.msg === 'Account SID in query and body differ');
+      expect(differ).toMatchObject({ path: '/twiml' });
+      expect(differ).not.toHaveProperty('url');
+      const bad = records.find(r => r.msg === 'Invalid Twilio webhook signature');
+      expect(bad).toMatchObject({ path: '/twiml', accountSid: A, hasSignature: true });
+      expect(bad).not.toHaveProperty('url');
     });
 
     it('serves the ConversationRelay action callback for the tenant', async () => {
@@ -365,6 +448,23 @@ describe('TACServer multi-tenant mode', () => {
         token(A)
       );
       expect(res.status).toBe(200);
+    });
+
+    it('logs a failing channel with its error message, tagged with the accountSid', async () => {
+      const { logger, records } = recordingLogger();
+      const a = await messagingTenant(A);
+      tenants.set(A, { tac: a.tac, voice: undefined as never });
+      vi.spyOn(a.sms, 'processWebhook').mockRejectedValue(new Error('send failed'));
+      await start({ fastify: { loggerInstance: logger } });
+
+      await postJson('/webhook', { eventType: 'X', data: { accountId: A } }, token(A));
+      await a.tac.whenIdle();
+      const failed = records.find(r => r.msg === 'Webhook processing error');
+      expect(failed).toMatchObject({
+        accountSid: A,
+        channel: 'sms',
+        err: { message: 'send failed' },
+      });
     });
 
     it('keeps the tenant busy until fanned-out processing finishes', async () => {
@@ -550,6 +650,20 @@ describe('TACServer multi-tenant mode', () => {
         headers: { 'x-twilio-signature': signWs(token(B), { accountSid: A }) },
       });
       expect((await closeOf(ws)).code).toBe(1011);
+    });
+
+    it('logs a bad signature', async () => {
+      const { logger, records } = recordingLogger();
+      await start({ fastify: { loggerInstance: logger } });
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(B), { accountSid: A }) },
+      });
+      ws.on('error', () => {});
+      await closeOf(ws);
+      const rejected = records.find(
+        r => r.msg === 'WebSocket connection rejected: invalid Twilio signature'
+      );
+      expect(rejected).toMatchObject({ accountSid: A, hasSignature: true });
     });
 
     it('drops the socket for a tenant with no voice channel', async () => {

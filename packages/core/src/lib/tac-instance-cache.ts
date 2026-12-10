@@ -1,5 +1,5 @@
 import { TAC } from './tac';
-import { createLogger, type Logger } from './logger';
+import { createLogger, withScrubbing, type Logger } from './logger';
 import { shutdownAnalytics } from './analytics';
 import type { TACConfigInput } from '../types/config';
 import { errorLogFields } from '../util/error-log-fields';
@@ -76,7 +76,11 @@ export interface TACInstanceCacheOptions<TContext = undefined> {
   /** How often idle TACs are looked for, in milliseconds (default 60 seconds). */
   sweepIntervalMs?: number;
 
-  /** Logger for the cache. Each TAC gets a child tagged with its `accountSid`. */
+  /**
+   * Logger for the cache. Each TAC gets a child tagged with its `accountSid`.
+   * Phone numbers and email addresses are masked in its records, as with
+   * {@link createLogger}.
+   */
   logger?: Logger;
 }
 
@@ -232,10 +236,13 @@ export function createTACInstanceCache<TContext = undefined>(
     options.sweepIntervalMs ?? DEFAULTS.sweepIntervalMs,
     1
   );
-  const log = options.logger ?? createLogger({ name: 'tac-instance-cache' });
-  const tacLogger = options.logger ?? createLogger({ name: 'tac' });
+  const appLogger = options.logger && withScrubbing(options.logger);
+  const log = appLogger ?? createLogger({ name: 'tac-instance-cache' });
+  const tacLogger = appLogger ?? createLogger({ name: 'tac' });
 
   const entries = new Map<string, Entry>();
+  // Warn once per stretch over the cap, not on every build and sweep.
+  let warnedAllBusy = false;
   // The current generation's slot per account. Held until its build
   // finishes, or until its last waiter leaves without starting one.
   const slots = new Map<string, Slot>();
@@ -289,7 +296,10 @@ export function createTACInstanceCache<TContext = undefined>(
   }
 
   function enforceCap(protectedSid?: string): void {
-    if (entries.size <= maxTenants) return;
+    if (entries.size <= maxTenants) {
+      warnedAllBusy = false;
+      return;
+    }
     const idle = [...entries]
       .filter(
         ([accountSid, entry]) => accountSid !== protectedSid && entry.claimed && entry.tac.isIdle()
@@ -299,10 +309,13 @@ export function createTACInstanceCache<TContext = undefined>(
       if (entries.size <= maxTenants) break;
       evict(accountSid, 'maxTenants');
     }
-    if (entries.size > maxTenants) {
+    if (entries.size <= maxTenants) {
+      warnedAllBusy = false;
+    } else if (!warnedAllBusy) {
+      warnedAllBusy = true;
       log.warn(
         { size: entries.size, maxTenants },
-        'Every TAC is busy; holding more than maxTenants until some go idle'
+        'Every cached TAC is busy; holding more than the tenant limit until some go idle'
       );
     }
   }

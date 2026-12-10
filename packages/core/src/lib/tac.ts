@@ -14,7 +14,7 @@ import { MemoryClient } from '../clients/memory';
 import { ConversationClient } from '../clients/conversation';
 import { KnowledgeClient } from '../clients/knowledge';
 import { BaseChannel } from '../channels/base';
-import { Logger, createLogger, withScrubbing } from './logger';
+import { Logger, createLogger, withLogTags, withScrubbing } from './logger';
 import { shutdownAnalytics, trackEvent } from './analytics';
 import { maskAddress, redactErrorContext, redactErrorForLog } from '../util/log-redaction';
 import { OperatorResultProcessor } from './operator-result-processor';
@@ -123,6 +123,9 @@ export class TAC {
   // Conversations recently reported ended — see reportConversationEnded.
   private readonly reportedEnded = new ExpiringMap<true>({ ttlMs: ENDED_REPORT_TTL_MS });
 
+  // Tags on every record from `logger` and its children — see tagLogsWithAccountSid.
+  private readonly logTags: Record<string, unknown> = {};
+
   // Open activities (requests, live WebSockets) — see trackActivity.
   private openActivities = 0;
   private idleSinceMs = Date.now();
@@ -146,7 +149,7 @@ export class TAC {
       : createLogger({ name: 'tac' });
 
     this.config = finalConfig;
-    this.logger = finalLogger;
+    this.logger = withLogTags(finalLogger, this.logTags);
     this.channels = new Map();
   }
 
@@ -542,6 +545,18 @@ export class TAC {
    */
   public enableAccountSidInCallbackUrls(): void {
     this.config.accountSidInCallbackUrls = true;
+  }
+
+  /**
+   * Add `accountSid` to every record from this TAC's logger and its children
+   * (clients, channels, providers), including those made before the call.
+   * Called by the multi-tenant `TACServer` when it serves the TAC, so a TAC
+   * from a custom `getTAC` is tagged like one the instance cache built.
+   *
+   * @internal
+   */
+  public tagLogsWithAccountSid(): void {
+    this.logTags.accountSid = this.config.accountSid;
   }
 
   /**
