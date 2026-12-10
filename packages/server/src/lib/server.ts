@@ -792,7 +792,7 @@ export class TACServer {
     })().catch((err: unknown) => {
       // This handler returns before the lookup settles, so @fastify/websocket
       // never sees a rejection; an uncaught one would take down every tenant.
-      this.fastify.log.error({ err, accountSid }, 'WebSocket connection failed');
+      this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'WebSocket connection failed');
       if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) {
         socket.close(1011, 'Service unavailable');
       }
@@ -826,7 +826,7 @@ export class TACServer {
               .processWebhook(request.body, idempotencyToken)
               .catch((err: unknown) => {
                 request.log.error(
-                  { err, channel: channel.channelType },
+                  { ...errorLogFields(err), channel: channel.channelType },
                   'Webhook processing error'
                 );
               })
@@ -895,7 +895,7 @@ export class TACServer {
 
           await reply.code(result.status).type(result.contentType).send(result.content);
         } catch (error) {
-          request.log.error({ err: error }, 'ConversationRelay callback error');
+          request.log.error(errorLogFields(error), 'ConversationRelay callback error');
           await reply.code(500).send({ error: 'Internal server error' });
         }
       })
@@ -931,7 +931,7 @@ export class TACServer {
 
             await reply.code(result.status).type(result.contentType).send(result.content);
           } catch (error) {
-            request.log.error({ err: error }, `Call ${kind} callback error`);
+            request.log.error(errorLogFields(error), `Call ${kind} callback error`);
             await reply.code(500).send({ error: 'Internal server error' });
           }
         })

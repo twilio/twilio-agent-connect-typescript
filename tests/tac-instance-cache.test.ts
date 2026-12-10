@@ -593,6 +593,21 @@ describe('createTACInstanceCache', () => {
       expect(records.filter(r => r.msg === message)).toHaveLength(2);
     });
 
+    it('warns again when invalidate drops back under the cap before a sweep', async () => {
+      const message =
+        'Every cached TAC is busy; holding more than the tenant limit until some go idle';
+      const { logger, records } = recordingLogger();
+      const tenantsCache = makeCache({ logger, maxTenants: 1, sweepIntervalMs: 60_000 });
+      (await tenantsCache.getTAC(A))!.trackActivity();
+      (await tenantsCache.getTAC(B))!.trackActivity();
+      expect(records.filter(r => r.msg === message)).toHaveLength(1);
+
+      tenantsCache.invalidate(B);
+      (await tenantsCache.getTAC(B))!.trackActivity();
+      await tenantsCache.getTAC(C);
+      expect(records.filter(r => r.msg === message)).toHaveLength(2);
+    });
+
     it('logs evictions with reason idle, invalidate and maxTenants', async () => {
       const { logger, records } = recordingLogger();
       const tenantsCache = makeCache({

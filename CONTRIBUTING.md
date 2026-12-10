@@ -139,6 +139,7 @@ These tests run in CI with the rest of `npm test`:
 - **Credentials not logged or leaked**
   - `tests/handoff.test.ts` - `handoff failure logging` (a failed Studio request logs only its message, code and status).
   - `tests/twilio-request-error-logging.test.ts` - `Twilio REST request failures are logged without request config`.
+  - `tests/multi-tenant-server.test.ts` - the `logs a failed HTTP request ... without its request config` tests (TwiML, ConversationRelay and call event callbacks, the conversation webhook and the voice WebSocket).
   - `tests/base-client.test.ts` - `redirect handling` (the `Authorization` header isn't forwarded on a cross-origin redirect).
   - `tests/twilio-setup-error-serializer.test.ts` - the setup wizard's error serializer drops the request config that carries the `Authorization` header.
 - **Outbound hosts**

@@ -287,6 +287,7 @@ export function createTACInstanceCache<TContext = undefined>(
     const entry = entries.get(accountSid);
     if (!entry) return;
     entries.delete(accountSid);
+    if (entries.size <= maxTenants) warnedAllBusy = false;
     log.info({ accountSid, reason }, 'Evicting TAC');
     retire(entry.tac);
   }
