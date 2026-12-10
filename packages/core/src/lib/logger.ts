@@ -100,6 +100,7 @@ export function withLogTags(logger: Logger, tags: Readonly<Record<string, unknow
       if (typeof value !== 'function') return value;
       const fn = value as (...args: unknown[]) => unknown;
       if (typeof prop === 'string' && LOG_METHODS.has(prop)) {
+        if (!target.isLevelEnabled(prop)) return value;
         return (...args: unknown[]): unknown => {
           const extra = unboundTags(target);
           if (!extra) return fn.apply(target, args);

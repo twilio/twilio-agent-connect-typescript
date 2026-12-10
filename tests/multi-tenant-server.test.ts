@@ -4,6 +4,7 @@ import WebSocket from 'ws';
 import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import pino from 'pino';
+import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
 import { TAC, VoiceChannel, SMSChannel, createTACInstanceCache } from '@twilio/tac-core';
 import { TACServer } from '@twilio/tac-server';
 import { createTestTAC } from './helpers/tac';
@@ -35,7 +36,10 @@ interface Tenant {
   voice: VoiceChannel;
 }
 
-async function voiceTenant(accountSid: string, overrides: Record<string, unknown> = {}): Promise<Tenant> {
+async function voiceTenant(
+  accountSid: string,
+  overrides: Record<string, unknown> = {}
+): Promise<Tenant> {
   const tac = await TAC.create({ config: tenantConfig(accountSid, overrides) });
   const voice = new VoiceChannel(tac);
   tac.registerChannel(voice);
@@ -77,7 +81,8 @@ describe('TACServer multi-tenant mode', () => {
     signer: string | undefined
   ): Promise<Response> {
     const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    if (signer) headers['X-Twilio-Signature'] = signForm(signer, `https://localhost:${port}${path}`, params);
+    if (signer)
+      headers['X-Twilio-Signature'] = signForm(signer, `https://localhost:${port}${path}`, params);
     return fetch(`${base}${path}`, {
       method: 'POST',
       headers,
@@ -85,7 +90,11 @@ describe('TACServer multi-tenant mode', () => {
     });
   }
 
-  async function postJson(path: string, payload: unknown, signer: string | undefined): Promise<Response> {
+  async function postJson(
+    path: string,
+    payload: unknown,
+    signer: string | undefined
+  ): Promise<Response> {
     const body = JSON.stringify(payload);
     const hash = createHash('sha256').update(body).digest('hex');
     const sep = path.includes('?') ? '&' : '?';
@@ -147,14 +156,20 @@ describe('TACServer multi-tenant mode', () => {
     });
 
     it('rejects a voice path without a leading slash', () => {
-      expect(() => new TACServer({ getTAC, voiceWebsocketPath: 'ws' })).toThrow(/voiceWebsocketPath/);
+      expect(() => new TACServer({ getTAC, voiceWebsocketPath: 'ws' })).toThrow(
+        /voiceWebsocketPath/
+      );
     });
   });
 
   describe('inbound call TwiML', () => {
     it("serves the tenant's TwiML when signed with its token", async () => {
       await start();
-      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1', From: '+15555550101' }, token(A));
+      const res = await postForm(
+        '/twiml',
+        { AccountSid: A, CallSid: 'CA1', From: '+15555550101' },
+        token(A)
+      );
       expect(res.status).toBe(200);
       const twiml = await res.text();
       expect(twiml).toContain(`wss://agents.example.com/ws?accountSid=${A}`);
@@ -175,7 +190,11 @@ describe('TACServer multi-tenant mode', () => {
 
     it('answers an unknown account exactly like a bad signature', async () => {
       await start();
-      const unknown = await postForm('/twiml', { AccountSid: UNKNOWN, CallSid: 'CA1' }, token(UNKNOWN));
+      const unknown = await postForm(
+        '/twiml',
+        { AccountSid: UNKNOWN, CallSid: 'CA1' },
+        token(UNKNOWN)
+      );
       const badSig = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
       expect(unknown.status).toBe(403);
       expect(await unknown.json()).toEqual(await badSig.json());
@@ -189,7 +208,9 @@ describe('TACServer multi-tenant mode', () => {
       const messages = warn.mock.calls.map(call => call[1]);
       expect(messages).toContain('Unknown account');
       expect(messages).toContain('Invalid Twilio webhook signature');
-      const badSignature = warn.mock.calls.find(call => call[1] === 'Invalid Twilio webhook signature');
+      const badSignature = warn.mock.calls.find(
+        call => call[1] === 'Invalid Twilio webhook signature'
+      );
       expect(badSignature?.[0]).toMatchObject({ accountSid: A });
     });
 
@@ -262,6 +283,21 @@ describe('TACServer multi-tenant mode', () => {
       expect(failed).toMatchObject({ accountSid: A, err: { message: 'handler broke' } });
     });
 
+    it('logs a failed HTTP request from the TwiML handler without its request config', async () => {
+      const { logger, records } = recordingLogger();
+      vi.spyOn(tenants.get(A)!.voice, 'handleIncomingCall').mockRejectedValue(
+        new AxiosError('Request failed', 'ERR_BAD_RESPONSE', {
+          auth: { username: 'SKkey', password: 'token-a' },
+          data: '{"to":"+15555550100"}',
+        } as InternalAxiosRequestConfig)
+      );
+      await start({ fastify: { loggerInstance: logger } });
+      await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      const failed = records.find(r => r.msg === 'TwiML generation error');
+      expect(failed).toMatchObject({ accountSid: A, error: 'Request failed' });
+      expect(JSON.stringify(failed)).not.toContain('token-a');
+    });
+
     it("tags a custom getTAC TAC's logs from its first request on", async () => {
       const { logger, records } = recordingLogger();
       const tac = await TAC.create({ config: tenantConfig(A), logger });
@@ -292,7 +328,7 @@ describe('TACServer multi-tenant mode', () => {
   });
 
   describe('callbacks on URLs TAC minted', () => {
-    it("routes a call-status event by the accountSid query param", async () => {
+    it('routes a call-status event by the accountSid query param', async () => {
       await start();
       const seenA = vi.fn();
       const seenB = vi.fn();
@@ -384,7 +420,12 @@ describe('TACServer multi-tenant mode', () => {
       tenants.get(A)!.voice.onRecording(seen);
       const res = await postForm(
         `/hooks/calls/recording?accountSid=${A}`,
-        { CallSid: 'CA1', RecordingSid: 'RE1', RecordingUrl: 'https://example.com/r', RecordingStatus: 'completed' },
+        {
+          CallSid: 'CA1',
+          RecordingSid: 'RE1',
+          RecordingUrl: 'https://example.com/r',
+          RecordingStatus: 'completed',
+        },
         token(A)
       );
       expect(res.status).toBe(200);
@@ -436,7 +477,11 @@ describe('TACServer multi-tenant mode', () => {
 
     it('returns 400 when the JSON body names no account', async () => {
       await start();
-      const res = await postJson('/webhook', { eventType: 'COMMUNICATION_CREATED', data: {} }, token(A));
+      const res = await postJson(
+        '/webhook',
+        { eventType: 'COMMUNICATION_CREATED', data: {} },
+        token(A)
+      );
       expect(res.status).toBe(400);
     });
 
@@ -572,7 +617,9 @@ describe('TACServer multi-tenant mode', () => {
         `wss://localhost:${port}/ws?accountSid=${A}`,
         {}
       );
-      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), { headers: { 'x-twilio-signature': signature } });
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signature },
+      });
       await new Promise(resolve => ws.on('open', resolve));
       await vi.waitFor(() => expect(handle).toHaveBeenCalledTimes(1));
       ws.close();
@@ -619,9 +666,24 @@ describe('TACServer multi-tenant mode', () => {
 
     it.each([
       ['no accountSid', '', () => signWs(token(A), {}), 1008],
-      ['a malformed accountSid', '?accountSid=ACbad', () => signWs(token(A), { accountSid: 'ACbad' }), 1008],
-      ['an unknown account', `?accountSid=${UNKNOWN}`, () => signWs(token(UNKNOWN), { accountSid: UNKNOWN }), 1008],
-      ["another tenant's token", `?accountSid=${A}`, () => signWs(token(B), { accountSid: A }), 1008],
+      [
+        'a malformed accountSid',
+        '?accountSid=ACbad',
+        () => signWs(token(A), { accountSid: 'ACbad' }),
+        1008,
+      ],
+      [
+        'an unknown account',
+        `?accountSid=${UNKNOWN}`,
+        () => signWs(token(UNKNOWN), { accountSid: UNKNOWN }),
+        1008,
+      ],
+      [
+        "another tenant's token",
+        `?accountSid=${A}`,
+        () => signWs(token(B), { accountSid: A }),
+        1008,
+      ],
     ])('closes the socket for %s', async (_label, query, signature, code) => {
       await start();
       const ws = new WebSocket(wsUrl(query), { headers: { 'x-twilio-signature': signature() } });
@@ -717,9 +779,7 @@ describe('TACServer multi-tenant mode', () => {
       const configured: string[] = [];
       const cache = createTACInstanceCache({
         getTACConfigurationForAccountSid: accountSid =>
-          accountSid === A || accountSid === B
-            ? { config: tenantConfig(accountSid) }
-            : undefined,
+          accountSid === A || accountSid === B ? { config: tenantConfig(accountSid) } : undefined,
         configureTACInstance: (tac, accountSid) => {
           configured.push(accountSid);
           tac.registerChannel(new VoiceChannel(tac));

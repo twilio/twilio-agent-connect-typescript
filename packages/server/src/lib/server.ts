@@ -863,7 +863,7 @@ export class TACServer {
 
           await reply.type('application/xml').send(twiml);
         } catch (error) {
-          request.log.error({ err: error }, 'TwiML generation error');
+          request.log.error(errorLogFields(error), 'TwiML generation error');
           await reply.code(500).send({
             error: 'Internal server error',
             message: error instanceof Error ? error.message : String(error),
