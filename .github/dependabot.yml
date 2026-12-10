@@ -15,8 +15,6 @@ updates:
       - "/getting_started/examples/chat"
       - "/getting_started/examples/gpt-live"
       - "/getting_started/examples/handoff"
-      - "/getting_started/examples/knowledge"
-      - "/getting_started/examples/openai"
       - "/getting_started/examples/openai-realtime"
       - "/getting_started/examples/openai-streaming"
       - "/getting_started/examples/outbound"

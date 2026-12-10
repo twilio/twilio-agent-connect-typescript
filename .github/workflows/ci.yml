@@ -149,7 +149,6 @@ jobs:
           cache: "npm"
           cache-dependency-path: |
             package-lock.json
-            getting_started/examples/openai/package-lock.json
             getting_started/examples/chat/package-lock.json
 
       - name: Install root dependencies
@@ -157,18 +156,6 @@ jobs:
 
       - name: Build package
         run: npm run build
-
-      - name: Install openai example dependencies
-        working-directory: getting_started/examples/openai
-        run: npm ci
-
-      - name: Lint openai example
-        working-directory: getting_started/examples/openai
-        run: npx eslint src/**/*.ts
-
-      - name: Type check openai example
-        working-directory: getting_started/examples/openai
-        run: npx tsc --noEmit
 
       - name: Install chat example dependencies
         working-directory: getting_started/examples/chat

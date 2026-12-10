@@ -24,14 +24,17 @@ npm run lint           # ESLint check
 npm run lint:fix       # ESLint with auto-fix
 npm run format         # Prettier format
 npm run format:check   # Prettier check only
-npm run typecheck      # tsc --noEmit (root, then getting_started/twilio-setup)
+npm run typecheck      # tsc --noEmit (root, then getting_started/twilio-setup and getting_started/examples)
 npm run docs           # Generate the API reference site (TypeDoc) into docs/
 npm run docs:watch     # Regenerate the docs on change
 npm run setup          # Start the Twilio setup wizard
 npm run example:overview   # Also example:getting-started, example:chat, example:multi-tenant
+npm run example -- getting_started/examples/<features|partners>/<file>.ts  # Run a single-file example
 ```
 
-ESLint covers `packages/*/src`, `src` and `getting_started/twilio-setup/src`; Prettier covers those plus all of `getting_started/`; neither runs on `tests/`. The root `tsconfig.json` excludes `getting_started/`.
+ESLint covers `packages/*/src`, `src`, `getting_started/twilio-setup/src` and `getting_started/examples/{features,partners}`; Prettier covers those plus all of `getting_started/`; neither runs on `tests/`. The root `tsconfig.json` excludes `getting_started/`.
+
+Examples are moving to the Python SDK's layout. Those in `getting_started/examples/features/` and `partners/` are single files with no `package.json`: their dependencies are root `devDependencies`, and `getting_started/examples/tsconfig.json` maps `twilio-agent-connect` to `src/index.ts`, so `npm run example -- <path>` (`tsx --tsconfig getting_started/examples/tsconfig.json`) runs them against the SDK source with no build. The mapping lives there, not in the root `tsconfig.json`, because the other examples' tsconfigs extend the root one and would then type-check the SDK source against their own `rootDir`. The other examples are still self-contained npm projects that install the built SDK via `file:../../..`.
 
 ## Package Structure
 
@@ -53,7 +56,7 @@ packages/
 
 src/index.ts             # Root re-export of all three packages (the single build entry)
 tests/                   # Flat Vitest suite (*.test.ts) plus tests/helpers/ (tac, voice-invariants)
-getting_started/         # Example apps (examples/*, one per feature) and the twilio-setup/ wizard
+getting_started/         # Examples (examples/features/*, examples/partners/*, plus self-contained examples/*) and the twilio-setup/ wizard
 docs/                    # TypeDoc output (gitignored, published to gh-pages by CI)
 ```
 
@@ -72,6 +75,7 @@ docs/                    # TypeDoc output (gitignored, published to gh-pages by 
 - **Runtime**: twilio, fastify, @fastify/websocket, @fastify/formbody, fastify-graceful-shutdown, ws, axios, axios-retry, zod, pino, dotenv, @segment/analytics-node
 - **Optional peer**: `@openai/agents`, needed only for `toOpenAIAgentsSDKTool()`
 - **Dev**: typescript, tsup, tsx, vitest, @vitest/coverage-v8, axios-mock-adapter, eslint, typescript-eslint, prettier, typedoc (+ Material theme and versions plugin), pino-pretty, rimraf
+- **Examples** (dev only, for `getting_started/examples/features/` and `partners/`): `openai`, `@openai/agents`
 
 ## Key Architecture Concepts
 
@@ -176,7 +180,7 @@ Tests live in `tests/` and use Vitest (globals, node environment). `tests/setup.
 - Mock HTTP with `axios-mock-adapter` (or `vi.mock`) rather than calling Twilio
 - Use `tests/helpers/tac.ts` to build a TAC instance, and the voice invariants in `tests/helpers/voice-invariants.ts` after tests that end a call
 
-CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, typecheck, tests on Node 22.13 and 24, lint and typecheck of the `openai` and `chat` examples, and a package build that smoke-imports `dist/`.
+CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, typecheck, tests on Node 22.13 and 24, lint and typecheck of the `chat` example, and a package build that smoke-imports `dist/`.
 
 ## Documentation
 

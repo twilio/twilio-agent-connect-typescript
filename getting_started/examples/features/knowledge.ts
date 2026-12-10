@@ -25,7 +25,7 @@ import {
   createKnowledgeSearchToolAsync,
 } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const knowledgeBaseIdFromEnv = process.env.TWILIO_KNOWLEDGE_BASE_ID;

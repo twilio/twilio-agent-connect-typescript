@@ -24,4 +24,15 @@ export default tseslint.config(
       '@typescript-eslint/no-inferrable-types': 'off',
     },
   },
+  {
+    // Example hooks stay async even when the sample body does no I/O, so a
+    // reader can drop a database or API call into them without reshaping it.
+    files: [
+      'getting_started/examples/features/**/*.ts',
+      'getting_started/examples/partners/**/*.ts',
+    ],
+    rules: {
+      '@typescript-eslint/require-await': 'off',
+    },
+  }
 );

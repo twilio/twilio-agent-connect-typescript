@@ -1,8 +1,15 @@
 /**
- * Example: OpenAI Integration with Voice and SMS Channels
+ * Example: OpenAI Chat Completions with Voice and SMS Channels
  *
- * Demonstrates how to use OpenAI with TAC for intelligent, context-aware conversations
- * across both SMS and Voice channels.
+ * Demonstrates how to use the OpenAI Chat Completions API with TAC for
+ * context-aware conversations across SMS and Voice. Voice fetches memory once
+ * per conversation (`memoryMode: 'once'`), SMS on every message (`'always'`),
+ * and `MemoryPromptBuilder` folds it into the system prompt.
+ *
+ * Requires `OPENAI_API_KEY` in addition to the usual TAC env vars.
+ *
+ * Usage:
+ *   npm run example -- getting_started/examples/partners/openai-chat-completions.ts
  */
 
 import { config } from 'dotenv';
@@ -21,8 +28,7 @@ import {
   MemoryPromptBuilder,
 } from 'twilio-agent-connect';
 
-// Load environment variables from parent directory
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 
 // Initialize OpenAI client
 const openai = new OpenAI({

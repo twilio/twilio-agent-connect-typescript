@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "../..",
+    "declaration": false,
+    "declarationMap": false,
+    // Run features/ and partners/ against the SDK source, with no build step.
+    // `paths` replaces the root's, so the package aliases are repeated here.
+    "paths": {
+      "twilio-agent-connect": ["../../src/index.ts"],
+      "@twilio/tac-core": ["../../packages/core/src/index.ts"],
+      "@twilio/tac-tools": ["../../packages/tools/src/index.ts"],
+      "@twilio/tac-server": ["../../packages/server/src/index.ts"]
+    }
+  },
+  "include": ["features/**/*.ts", "partners/**/*.ts"],
+  "exclude": ["**/node_modules"]
+}
