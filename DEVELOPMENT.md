@@ -46,7 +46,9 @@ npm run example:getting-started
 
 ### 3. Dependency Management
 
-Examples reference the local SDK using a `file:` dependency:
+Examples in `getting_started/examples/features/` and `partners/` have no `package.json`. Their dependencies are root `devDependencies`, and `getting_started/examples/tsconfig.json` maps `twilio-agent-connect` to `src/index.ts`, so `npm run example -- <path>` runs them against the SDK source with no build.
+
+The other examples reference the local SDK using a `file:` dependency:
 
 ```json
 {
@@ -89,7 +91,8 @@ npm run test:coverage
 npm run setup
 
 # Run examples
-npm run example:getting-started  # OpenAI example (SMS + Voice)
+npm run example:getting-started  # OpenAI example (SMS + Voice), runs partners/openai-chat-completions.ts
+npm run example -- getting_started/examples/features/knowledge.ts  # Any features/ or partners/ example
 npm run example:overview         # Framework-agnostic example (no LLM SDK)
 ```
 
