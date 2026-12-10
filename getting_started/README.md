@@ -121,6 +121,26 @@ npm run dev
 
 The server will start on `http://localhost:8000`.
 
+### Configure Twilio Webhooks
+
+Point Twilio at your ngrok URL (replace `abc123.ngrok.app` with yours).
+
+**SMS:**
+
+1. In the [Console](https://1console.twilio.com/), go to **Products & services** > **Conversation Orchestrator** > **Conversation Configurations**.
+2. Select your conversation configuration.
+3. In the **Overview** tab, click **Edit**.
+4. Set **Webhook > Callback method** to `https://abc123.ngrok.app/webhook` with HTTP method `POST`.
+5. Click **Save changes**.
+
+**Voice:**
+
+1. In the [Console](https://1console.twilio.com/), go to **Products & services** > **Numbers & senders**.
+2. Select your Twilio phone number.
+3. Under **Voice configuration**, set the webhook URL to `https://abc123.ngrok.app/twiml` with HTTP method `POST`.
+
+Then text or call your Twilio number.
+
 ## Environment Variables
 
 See [`examples/.env.example`](examples/.env.example) for all available configuration options. Key variables:

@@ -67,8 +67,8 @@ npm run dev
 
 Or, from the repository root: `npm run example:overview`.
 
-The server starts on `http://localhost:8000`. Expose it with `ngrok http 8000` and point your Conversation Configuration webhook at `/webhook` and your phone number's voice webhook at `/twiml`. The [`openai/` example README](../openai/README.md#5-configure-twilio-webhooks) has step-by-step Console instructions.
+The server starts on `http://localhost:8000`. Expose it with `ngrok http 8000` and point your Conversation Configuration webhook at `/webhook` and your phone number's voice webhook at `/twiml`. [Configure Twilio Webhooks](../../README.md#configure-twilio-webhooks) in the Getting Started guide has step-by-step Console instructions.
 
 ## Adding Your LLM
 
-Replace the simulated reply in `src/index.ts` with a call to your LLM, passing `systemPrompt` and the conversation history. For a complete integration, see the [`openai/`](../openai/) example.
+Replace the simulated reply in `src/index.ts` with a call to your LLM, passing `systemPrompt` and the conversation history. For a complete integration, see the [`partners/openai-chat-completions.ts`](../partners/openai-chat-completions.ts) example.
