@@ -61,8 +61,8 @@ TAC includes examples for different integration approaches, all under `examples/
 
 ### Feature Examples
 
-- **[`outbound/`](examples/outbound/)** — Agent-initiated outbound conversations via SMS, RCS, WhatsApp, or Voice
-- **[`handoff/`](examples/handoff/)** — Hand the conversation off to a human agent via a Twilio Studio Flow
+- **[`features/outbound.ts`](examples/features/outbound.ts)** — Agent-initiated outbound conversations via SMS, RCS, WhatsApp, or Voice
+- **[`features/handoff.ts`](examples/features/handoff.ts)** — Hand the conversation off to a human agent via a Twilio Studio Flow
 - **[`features/knowledge.ts`](examples/features/knowledge.ts)** — Answer questions by searching a Twilio Knowledge Base with the knowledge search tool
 - **[`voice-call-events/`](examples/voice-call-events/)** — Answering machine detection, recording, and call disposition on outbound calls — hang up on voicemail, track which calls went unreached
 - **[`voice-dtmf/`](examples/voice-dtmf/)** — Keypad input over ConversationRelay: collect an account number digit by digit and hand it to the agent as context
@@ -177,7 +177,7 @@ See [`examples/.env.example`](examples/.env.example) for all available configura
 - `TWILIO_RCS_SENDER_ID`: RCS Sender ID, e.g., `rcs:your_sender_id` (required for [`rcs/`](examples/rcs/) and RCS outbound, or set `TWILIO_RCS_SENDER_IDS` instead)
 - `TWILIO_RCS_SENDER_IDS`: For multiple RCS senders, set this comma-separated list instead of `TWILIO_RCS_SENDER_ID`. The first sender is the default sender for outbound
 - `TWILIO_CONVERSATIONS_SERVICE_SID`: Conversations Service SID, starts with `IS` (required for [`chat/`](examples/chat/))
-- `TWILIO_STUDIO_HANDOFF_FLOW_SID`: Studio Flow SID used by `createStudioHandoffTool` to route conversations to a human agent, e.g., via Flex (required for [`handoff/`](examples/handoff/))
+- `TWILIO_STUDIO_HANDOFF_FLOW_SID`: Studio Flow SID used by `createStudioHandoffTool` to route conversations to a human agent, e.g., via Flex (required for [`features/handoff.ts`](examples/features/handoff.ts))
 - `TWILIO_KNOWLEDGE_BASE_ID`: Knowledge Base ID, starts with `know_knowledgebase_`, searched by `createKnowledgeSearchToolAsync`; the knowledge base must be ACTIVE (required for [`features/knowledge.ts`](examples/features/knowledge.ts))
 
 ### Optional (Region)
