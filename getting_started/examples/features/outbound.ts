@@ -1,20 +1,34 @@
 /**
- * Example: Outbound Conversations with SMS, RCS, WhatsApp, and Voice
+ * Feature: Outbound Conversations (SMS, RCS, WhatsApp, and Voice)
  *
- * Demonstrates agent-initiated (outbound) conversations using TAC.
- * Sends an SMS, RCS, or WhatsApp message, or places a voice call, then
- * handles the full conversation loop with OpenAI.
+ * Demonstrates agent-initiated (outbound) conversations using TAC. Sends an SMS,
+ * RCS message, WhatsApp message, or places a voice call, then handles the full
+ * conversation loop with the OpenAI Agents SDK.
  *
- * Usage:
- *   npm run dev -- --to +16505551234 --channel sms --message "Hello!"
- *   npm run dev -- --to rcs:+16505551234 --channel rcs --message "Hello!"
- *   npm run dev -- --to whatsapp:+16505551234 --channel whatsapp --message "Hello!"
- *   npm run dev -- --to +16505551234 --channel voice
+ * Usage (from the repository root):
+ *   npm run example -- getting_started/examples/features/outbound.ts --to +16505551234 --channel sms --message "Hello!"
+ *   npm run example -- getting_started/examples/features/outbound.ts --to rcs:+16505551234 --channel rcs --message "Hello!"
+ *   npm run example -- getting_started/examples/features/outbound.ts --to whatsapp:+16505551234 --channel whatsapp --message "Hello!"
+ *   npm run example -- getting_started/examples/features/outbound.ts --to +16505551234 --channel voice
+ *   npm run example -- getting_started/examples/features/outbound.ts --to +16505551234 --channel voice --welcome-greeting "Hi there!"
  *
  *   # Send from a non-default sender (must be in TWILIO_PHONE_NUMBERS /
  *   # TWILIO_RCS_SENDER_IDS / TWILIO_WHATSAPP_NUMBERS)
- *   npm run dev -- --to +16505551234 --channel sms --message "Hello!" --from +14440000000
- *   npm run dev -- --to +16505551234 --channel voice --from +14440000000
+ *   npm run example -- getting_started/examples/features/outbound.ts --to +16505551234 --channel sms --message "Hello!" --from +14440000000
+ *
+ * Requires `OPENAI_API_KEY` in addition to the usual TAC env vars.
+ * For voice calls, `TWILIO_VOICE_PUBLIC_DOMAIN` must also be set (e.g. via ngrok);
+ * the TwiML and WebSocket URL ride on the call request, so the number needs no
+ * voice webhook. Replies to SMS, RCS and WhatsApp arrive through the
+ * Conversation Orchestrator webhook (`https://<domain>/webhook`).
+ * For RCS, `TWILIO_RCS_SENDER_ID` or `TWILIO_RCS_SENDER_IDS` must be set.
+ * For WhatsApp, `TWILIO_WHATSAPP_NUMBER` or `TWILIO_WHATSAPP_NUMBERS` must be set.
+ *
+ * Replies use Conversation Memory: messaging channels recall it on every
+ * message, voice once per call.
+ *
+ * On voice, the call opens with the channel's default greeting ("Hi! How can I
+ * help?"); `--welcome-greeting` overrides it for this call.
  */
 
 import { parseArgs } from 'node:util';
@@ -55,24 +69,27 @@ const { values: args } = parseArgs({
 });
 
 const to = args.to;
-const channel = args.channel as 'sms' | 'rcs' | 'whatsapp' | 'voice' | undefined;
+const CHANNELS = ['sms', 'rcs', 'whatsapp', 'voice'] as const;
+const channelArg = args.channel;
 const message = args.message;
 const welcomeGreeting = args['welcome-greeting'];
 const from = args.from;
 
-if (!to || !channel) {
+if (!to || !channelArg) {
+  const cmd = 'npm run example -- getting_started/examples/features/outbound.ts';
   console.error('Usage:');
-  console.error('  npm run dev -- --to <address> --channel sms --message "Hello!"');
-  console.error('  npm run dev -- --to <address> --channel rcs --message "Hello!"');
-  console.error('  npm run dev -- --to <address> --channel whatsapp --message "Hello!"');
-  console.error('  npm run dev -- --to <address> --channel voice [--welcome-greeting "Hi!"]');
+  console.error(`  ${cmd} --to <address> --channel sms --message "Hello!"`);
+  console.error(`  ${cmd} --to <address> --channel rcs --message "Hello!"`);
+  console.error(`  ${cmd} --to <address> --channel whatsapp --message "Hello!"`);
+  console.error(`  ${cmd} --to <address> --channel voice [--welcome-greeting "Hi!"]`);
   process.exit(1);
 }
 
-if (channel !== 'sms' && channel !== 'rcs' && channel !== 'whatsapp' && channel !== 'voice') {
-  console.error(`Invalid channel "${channel}". Must be "sms", "rcs", "whatsapp", or "voice".`);
+if (!(CHANNELS as readonly string[]).includes(channelArg)) {
+  console.error(`Invalid channel "${channelArg}". Must be "sms", "rcs", "whatsapp", or "voice".`);
   process.exit(1);
 }
+const channel = channelArg as (typeof CHANNELS)[number];
 
 if (channel === 'whatsapp' && !to.startsWith('whatsapp:')) {
   console.error(
@@ -97,17 +114,28 @@ if ((channel === 'sms' || channel === 'rcs' || channel === 'whatsapp') && !messa
 // Environment & clients
 // ---------------------------------------------------------------------------
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
-const voiceChannel = new VoiceChannel(tac);
-const smsChannel = new SMSChannel(tac);
+const smsChannel = new SMSChannel(tac, { memoryMode: 'always' });
+const voiceChannel = new VoiceChannel(tac, {
+  memoryMode: 'once',
+  // Channel-wide TwiML applied to every call (inbound + outbound).
+  defaultTwimlOptions: {
+    voice: 'en-US-Journey-D',
+    welcomeGreeting: 'Hi! How can I help?',
+  },
+});
 
 // Only construct RCS channel if rcsSenderId is configured
-const rcsChannel = tac.getConfig().rcsSenderId ? new RCSChannel(tac) : undefined;
+const rcsChannel = tac.getConfig().rcsSenderId
+  ? new RCSChannel(tac, { memoryMode: 'always' })
+  : undefined;
 // Only construct WhatsApp channel if whatsappNumber is configured
-const whatsappChannel = tac.getConfig().whatsappNumber ? new WhatsAppChannel(tac) : undefined;
+const whatsappChannel = tac.getConfig().whatsappNumber
+  ? new WhatsAppChannel(tac, { memoryMode: 'always' })
+  : undefined;
 
 const messagingChannels: MessagingChannel[] = [smsChannel];
 if (rcsChannel) {

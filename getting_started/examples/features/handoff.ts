@@ -5,12 +5,15 @@
  * a Twilio Studio Flow (for example, one that routes to Flex). Works on voice
  * and SMS.
  *
- * Requires `TWILIO_STUDIO_HANDOFF_FLOW_SID` in addition to the usual TAC env
- * vars — see `.env.example`.
+ * Usage (from the repository root):
+ *   npm run example -- getting_started/examples/features/handoff.ts
+ *
+ * Requires `OPENAI_API_KEY` and `TWILIO_STUDIO_HANDOFF_FLOW_SID` in addition to
+ * the usual TAC env vars — see `.env.example`.
  */
 
 import { config } from 'dotenv';
-import { Agent, AgentInputItem, run, setTracingDisabled } from '@openai/agents';
+import { Agent, AgentInputItem, Tool, run, setTracingDisabled } from '@openai/agents';
 import {
   TAC,
   TACConfig,
@@ -25,10 +28,18 @@ import {
   createStudioHandoffTool,
 } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
+
+// Verify the handoff-specific env var is set.
+if (!tac.getConfig().studioHandoffFlowSid) {
+  throw new Error(
+    'TWILIO_STUDIO_HANDOFF_FLOW_SID is required to run the handoff example. ' +
+      'Set it in your .env (see .env.example).'
+  );
+}
 const voiceChannel = new VoiceChannel(tac);
 const smsChannel = new SMSChannel(tac);
 
@@ -70,7 +81,7 @@ async function handleMessageReady(params: {
     name: 'Customer Service Agent',
     instructions: SYSTEM_INSTRUCTIONS,
     model: 'gpt-5.4-mini',
-    tools: [await handoffTool.toOpenAIAgentsSDKTool()],
+    tools: [(await handoffTool.toOpenAIAgentsSDKTool()) as Tool],
   });
 
   const history = conversationHistory[convId] ?? [];
