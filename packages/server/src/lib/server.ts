@@ -988,9 +988,7 @@ export class TACServer {
 
             await reply.send(result);
           } catch (error) {
-            request.log.error(
-              'CI webhook error: ' + (error instanceof Error ? error.message : String(error))
-            );
+            request.log.error(errorLogFields(error), 'CI webhook error');
             await reply.code(500).send({
               success: false,
               error: error instanceof Error ? error.message : String(error),

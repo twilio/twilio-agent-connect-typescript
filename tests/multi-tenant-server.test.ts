@@ -580,6 +580,19 @@ describe('TACServer multi-tenant mode', () => {
       expect(process).toHaveBeenCalledTimes(1);
     });
 
+    it('logs a failed HTTP request without its request config', async () => {
+      const { logger, records } = recordingLogger();
+      vi.spyOn(tenants.get(A)!.tac, 'isCintelEnabled').mockReturnValue(true);
+      vi.spyOn(tenants.get(A)!.tac, 'processCintelEvent').mockRejectedValue(axiosFailure());
+      await start({ webhookPaths: { cintel: '/cintel' }, fastify: { loggerInstance: logger } });
+
+      await postJson('/cintel', { accountId: A }, token(A));
+
+      const failed = records.find(r => r.msg === 'CI webhook error');
+      expect(failed).toMatchObject({ accountSid: A, error: 'Request failed' });
+      expect(JSON.stringify(failed)).not.toContain('token-a');
+    });
+
     it('returns 400 when the tenant has Conversation Intelligence off', async () => {
       await start({ webhookPaths: { cintel: '/cintel' } });
       const res = await postJson('/cintel', { accountId: A }, token(A));
