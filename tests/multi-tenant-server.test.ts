@@ -5,7 +5,13 @@ import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import pino from 'pino';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
-import { TAC, VoiceChannel, SMSChannel, createTACInstanceCache } from '@twilio/tac-core';
+import {
+  TAC,
+  VoiceChannel,
+  SMSChannel,
+  createTACInstanceCache,
+  TACBuildBackoffError,
+} from '@twilio/tac-core';
 import { TACServer } from '@twilio/tac-server';
 import { createTestTAC } from './helpers/tac';
 
@@ -130,7 +136,7 @@ describe('TACServer multi-tenant mode', () => {
   afterEach(async () => {
     await server?.stop().catch(() => {});
     server = undefined;
-    for (const { tac } of tenants.values()) tac.shutdown({ flushAnalytics: false });
+    for (const { tac } of tenants.values()) tac.shutdown();
     vi.restoreAllMocks();
   });
 
@@ -248,13 +254,30 @@ describe('TACServer multi-tenant mode', () => {
       });
     });
 
+    it('logs a backoff rejection as a one-line warning, not a lookup failure', async () => {
+      getTAC.mockRejectedValueOnce(
+        new TACBuildBackoffError(`TAC build for ${A} failed recently; backing off for 750 ms`)
+      );
+      const s = await start();
+      const warn = vi.spyOn(s.fastify.log, 'warn');
+      const error = vi.spyOn(s.fastify.log, 'error');
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(503);
+      const backingOff = warn.mock.calls.find(call => call[1] === 'TAC build backing off');
+      expect(backingOff?.[0]).toEqual({
+        accountSid: A,
+        error: `TAC build for ${A} failed recently; backing off for 750 ms`,
+      });
+      expect(error.mock.calls.find(call => call[1] === 'TAC lookup failed')).toBeUndefined();
+    });
+
     it('returns 500 when the tenant TAC has no voice channel', async () => {
       const bare = await TAC.create({ config: tenantConfig(A) });
       getTAC.mockResolvedValue(bare);
       await start();
       const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
       expect(res.status).toBe(500);
-      bare.shutdown({ flushAnalytics: false });
+      bare.shutdown();
     });
 
     it("returns 500 when the tenant TAC's voice paths differ from the server's", async () => {
@@ -317,7 +340,7 @@ describe('TACServer multi-tenant mode', () => {
       expect(tagged('before')).toBeUndefined();
       expect(tagged('from tac')).toBe(A);
       expect(tagged('from channel')).toBe(A);
-      tac.shutdown({ flushAnalytics: false });
+      tac.shutdown();
     });
 
     it('tags the callback URLs of a TAC built without the cache', async () => {
@@ -789,7 +812,7 @@ describe('TACServer multi-tenant mode', () => {
       ws.on('error', () => {});
       const closed = await closeOf(ws);
       expect(closed.code).not.toBe(1000);
-      bare.shutdown({ flushAnalytics: false });
+      bare.shutdown();
     });
 
     it('closes with 1011 when getTAC throws', async () => {
@@ -904,6 +927,99 @@ describe('TACServer multi-tenant mode', () => {
       await stop();
     });
 
+    it('answers a forged request for a tenant with an invalid config like any forged request', async () => {
+      const configured: string[] = [];
+      const cache = createTACInstanceCache({
+        getTACConfigurationForAccountSid: accountSid => ({
+          config: { accountSid, authToken: token(accountSid) } as never,
+        }),
+        configureTACInstance: (_tac, accountSid) => {
+          configured.push(accountSid);
+        },
+      });
+      server = new TACServer({ getTAC: cache.getTAC, port });
+      await server.start();
+
+      const forged = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
+      expect(forged.status).toBe(403);
+      expect(configured).toEqual([]);
+
+      await server.stop();
+      server = undefined;
+      await cache.shutdown();
+    });
+
+    it.each([
+      ['missing', undefined],
+      ['not a string', 123],
+    ])('answers 403 and builds nothing when the auth token is %s', async (_name, authToken) => {
+      const configured: string[] = [];
+      const cache = createTACInstanceCache({
+        getTACConfigurationForAccountSid: accountSid => {
+          const { authToken: _omit, ...rest } = tenantConfig(accountSid);
+          return { config: (authToken === undefined ? rest : { ...rest, authToken }) as never };
+        },
+        configureTACInstance: (_tac, accountSid) => {
+          configured.push(accountSid);
+        },
+      });
+      server = new TACServer({ getTAC: cache.getTAC, port });
+      await server.start();
+
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(403);
+      expect(configured).toEqual([]);
+
+      await server.stop();
+      server = undefined;
+      await cache.shutdown();
+    });
+
+    it("logs the cache's backoff rejection as a one-line warning, on HTTP and WebSocket", async () => {
+      const cache = createTACInstanceCache({
+        getTACConfigurationForAccountSid: accountSid => ({ config: tenantConfig(accountSid) }),
+        configureTACInstance: () => {
+          throw new Error('agent setup failed');
+        },
+        buildRetryBackoffMs: { initial: 60_000 },
+      });
+      server = new TACServer({ getTAC: cache.getTAC, port });
+      await server.start();
+      const warn = vi.spyOn(server.fastify.log, 'warn');
+      const error = vi.spyOn(server.fastify.log, 'error');
+      const backingOff = (): unknown[][] =>
+        warn.mock.calls.filter(call => call[1] === 'TAC build backing off');
+
+      const failed = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(failed.status).toBe(503);
+      expect(error.mock.calls.filter(call => call[1] === 'TAC lookup failed')).toHaveLength(1);
+      expect(backingOff()).toHaveLength(0);
+
+      const rejected = await postForm('/twiml', { AccountSid: A, CallSid: 'CA2' }, token(A));
+      expect(rejected.status).toBe(503);
+      expect(backingOff()).toHaveLength(1);
+      expect(backingOff()[0]![0]).toEqual({
+        accountSid: A,
+        error: expect.stringMatching(
+          new RegExp(`^TAC build for ${A} failed recently; backing off`)
+        ),
+      });
+
+      const signature = twilio.getExpectedTwilioSignature(token(A), `wss://localhost:${port}/ws`, {
+        accountSid: A,
+      });
+      const ws = new WebSocket(`ws://localhost:${port}/ws?accountSid=${A}`, {
+        headers: { 'x-twilio-signature': signature },
+      });
+      expect(await new Promise<number>(resolve => ws.on('close', resolve))).toBe(1011);
+      expect(backingOff()).toHaveLength(2);
+      expect(error.mock.calls.filter(call => call[1] === 'TAC lookup failed')).toHaveLength(1);
+
+      await server.stop();
+      server = undefined;
+      await cache.shutdown();
+    });
+
     it('builds no TAC for a forged WebSocket upgrade', async () => {
       const { configured, stop } = await startWithCache();
       const signature = twilio.getExpectedTwilioSignature(token(B), `wss://localhost:${port}/ws`, {
@@ -943,6 +1059,6 @@ describe('TACServer single-tenant mode', () => {
     expect(res.status).toBe(200);
     expect(await res.text()).toContain('url="wss://agents.example.com/ws"');
     await server.stop();
-    tac.shutdown({ flushAnalytics: false });
+    tac.shutdown();
   });
 });
