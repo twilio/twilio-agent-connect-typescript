@@ -32,6 +32,14 @@ config({ path: new URL('../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
+
+// Verify the handoff-specific env var is set.
+if (!tac.getConfig().studioHandoffFlowSid) {
+  throw new Error(
+    'TWILIO_STUDIO_HANDOFF_FLOW_SID is required to run the handoff example. ' +
+      'Set it in your .env (see .env.example).'
+  );
+}
 const voiceChannel = new VoiceChannel(tac);
 const smsChannel = new SMSChannel(tac);
 

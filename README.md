@@ -30,7 +30,6 @@ Seamlessly integrate with Twilio Conversation Memory and Conversation Orchestrat
 
 > [!TIP]
 > **Building AI agents on AWS, Microsoft, or Google?** Connect them to Twilio's voice, messaging, and conversation context with these dedicated packages:
->
 > - **[TAC for AWS](https://github.com/twilio/twilio-agent-connect-aws)** — Strands, Bedrock Agents, Bedrock AgentCore
 > - **[TAC for Microsoft](https://github.com/twilio/twilio-agent-connect-microsoft)** — Microsoft Agent Framework, Azure AI Foundry (incl. Voice Live), Azure OpenAI
 > - **[TAC for Google](https://github.com/twilio/twilio-agent-connect-google)** — ADK and Agent Studio on Agent Engine, CX Agent Studio, Conversational Agents (Dialogflow CX)
@@ -137,7 +136,10 @@ tac.onMessageReady(async ({ conversationId, message, memory, session }) => {
 
   const response = await openai.chat.completions.create({
     model: 'gpt-4o-mini',
-    messages: [{ role: 'system', content: systemPrompt }, ...conversationHistory[convId]],
+    messages: [
+      { role: 'system', content: systemPrompt },
+      ...conversationHistory[convId],
+    ],
   });
 
   const llmResponse = response.choices[0]?.message?.content ?? '';
@@ -153,7 +155,6 @@ await server.start();
 > **Note**: See the [getting started guide](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/README.md) for complete setup instructions and `.env` configuration details.
 
 **That's it!** The server automatically:
-
 - Creates Fastify app with `/twiml`, `/ws`, and `/webhook` endpoints
 - Handles Voice and SMS conversations
 - Routes responses to the appropriate channel
@@ -216,7 +217,7 @@ TAC_ANALYTICS_DISABLED=true
 
 TAC logs with [Pino](https://getpino.io/) and masks phone numbers and email addresses in its logs. It does not log the memory recall query, and its channel error logs leave out message text and raw payloads. Set the level with `TWILIO_LOG_LEVEL` (`trace`, `debug`, `info`, `warn`, `error`, `fatal`, `silent`, plus `WARNING` and `CRITICAL`; case-insensitive). An unrecognized value falls back to `info` with a warning.
 
-Masking applies to loggers from `createLogger()`, to a logger you pass as `TAC.create({ logger })` (except bindings it already has), and to `TACServer`'s default Fastify logger. It does not apply to a Fastify logger you configure yourself, through `fastify.logger` or `fastifyInstance`. To keep masking there, create the instance with `loggerInstance: createLogger()`:
+Masking applies to loggers from `createLogger()`, to a logger you pass as `TAC.create({ logger })` or `createTACInstanceCache({ logger })` (except bindings it already has), and to `TACServer`'s default Fastify logger. It does not apply to a Fastify logger you configure yourself, through `fastify.logger` or `fastifyInstance`. To keep masking there, create the instance with `loggerInstance: createLogger()`:
 
 ```typescript
 import Fastify from 'fastify';
@@ -228,7 +229,6 @@ const fastifyInstance = Fastify({ loggerInstance: createLogger() });
 ## Learn More
 
 **Examples & Guides:**
-
 - **[API Reference](https://twilio.github.io/twilio-agent-connect-typescript/)** - Full API documentation generated from the source
 - **[Getting Started Guide](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/)** - Examples and comprehensive documentation
 - **[Twilio Setup Wizard](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/twilio-setup/)** - Create your Memory Store and Conversation Configuration from a local web UI
@@ -245,13 +245,11 @@ const fastifyInstance = Fastify({ loggerInstance: createLogger() });
 - More examples coming soon
 
 **AWS, Microsoft, and Google connectors:**
-
 - **[TAC for AWS](https://github.com/twilio/twilio-agent-connect-aws)** — `StrandsConnector`, `BedrockConnector`, `BedrockAgentCoreConnector` for AWS Strands, Bedrock Agents, and Bedrock AgentCore
 - **[TAC for Microsoft](https://github.com/twilio/twilio-agent-connect-microsoft)** — `AgentFrameworkConnector` and `VoiceLiveConnector` for Microsoft Agent Framework, Azure AI Foundry (including Voice Live), and Azure OpenAI
 - **[TAC for Google](https://github.com/twilio/twilio-agent-connect-google)** — `ADKAgentEngineConnector`, `StudioAgentEngineConnector`, `CXAgentStudioConnector`, `ConversationalAgentsConnector` for Google ADK, Agent Studio, CX Agent Studio, and Conversational Agents (Dialogflow CX)
 
 **Documentation:**
-
 - **[CLAUDE.md](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/CLAUDE.md)** - Architecture, development guide, and API reference
 - **[Getting Started Guide](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/README.md)** - Setup instructions, environment variables, and troubleshooting
 
