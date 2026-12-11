@@ -217,7 +217,7 @@ TAC_ANALYTICS_DISABLED=true
 
 TAC logs with [Pino](https://getpino.io/) and masks phone numbers and email addresses in its logs. It does not log the memory recall query, and its channel error logs leave out message text and raw payloads. Set the level with `TWILIO_LOG_LEVEL` (`trace`, `debug`, `info`, `warn`, `error`, `fatal`, `silent`, plus `WARNING` and `CRITICAL`; case-insensitive). An unrecognized value falls back to `info` with a warning.
 
-Masking applies to loggers from `createLogger()`, to a logger you pass as `TAC.create({ logger })` (except bindings it already has), and to `TACServer`'s default Fastify logger. It does not apply to a Fastify logger you configure yourself, through `fastify.logger` or `fastifyInstance`. To keep masking there, create the instance with `loggerInstance: createLogger()`:
+Masking applies to loggers from `createLogger()`, to a logger you pass as `TAC.create({ logger })` or `createTACInstanceCache({ logger })` (except bindings it already has), and to `TACServer`'s default Fastify logger. It does not apply to a Fastify logger you configure yourself, through `fastify.logger` or `fastifyInstance`. To keep masking there, create the instance with `loggerInstance: createLogger()`:
 
 ```typescript
 import Fastify from 'fastify';

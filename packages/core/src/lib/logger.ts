@@ -78,6 +78,49 @@ export function withScrubbing(logger: Logger): Logger {
 }
 
 /**
+ * Wrap a logger so its records, and those of its children, carry `tags`,
+ * read when each record is logged. A key the logger is already bound to
+ * keeps its bound value.
+ *
+ * @internal
+ */
+export function withLogTags(logger: Logger, tags: Readonly<Record<string, unknown>>): Logger {
+  let boundKeys: Set<string> | undefined;
+  const unboundTags = (target: Logger): Record<string, unknown> | undefined => {
+    const keys = Object.keys(tags);
+    if (keys.length === 0) return undefined;
+    boundKeys ??= new Set(Object.keys(target.bindings()));
+    const unbound = keys.filter(key => !boundKeys!.has(key));
+    if (unbound.length === 0) return undefined;
+    return Object.fromEntries(unbound.map(key => [key, tags[key]]));
+  };
+  return new Proxy(logger, {
+    get(target, prop): unknown {
+      const value: unknown = Reflect.get(target, prop, target);
+      if (typeof value !== 'function') return value;
+      const fn = value as (...args: unknown[]) => unknown;
+      if (typeof prop === 'string' && LOG_METHODS.has(prop)) {
+        if (!target.isLevelEnabled(prop)) return value;
+        return (...args: unknown[]): unknown => {
+          const extra = unboundTags(target);
+          if (!extra) return fn.apply(target, args);
+          const [first, ...rest] = args;
+          if (first instanceof Error) return fn.call(target, { ...extra, err: first }, ...rest);
+          if (typeof first === 'object' && first !== null) {
+            return fn.call(target, { ...extra, ...first }, ...rest);
+          }
+          return fn.call(target, extra, ...args);
+        };
+      }
+      if (prop === 'child') {
+        return (...args: unknown[]): Logger => withLogTags(fn.apply(target, args) as Logger, tags);
+      }
+      return value;
+    },
+  });
+}
+
+/**
  * Accepted level names, upper-cased, mapped to pino levels: pino's own names
  * plus `WARNING` and `CRITICAL`, the names the Twilio Python SDK documents for
  * the same `TWILIO_LOG_LEVEL` variable.

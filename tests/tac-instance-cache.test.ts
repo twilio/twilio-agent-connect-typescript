@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AxiosError, AxiosHeaders } from 'axios';
+import { Writable } from 'node:stream';
+import pino from 'pino';
 
 const { mockShutdownAnalytics } = vi.hoisted(() => ({
   mockShutdownAnalytics: vi.fn().mockResolvedValue(undefined),
@@ -39,6 +41,18 @@ function tenantConfig(accountSid: string) {
 }
 
 const MINUTE = 60_000;
+
+/** A pino logger whose records are parsed into `records`. */
+function recordingLogger(): { logger: pino.Logger; records: Array<Record<string, unknown>> } {
+  const records: Array<Record<string, unknown>> = [];
+  const stream = new Writable({
+    write(chunk, _encoding, cb) {
+      records.push(JSON.parse(String(chunk)) as Record<string, unknown>);
+      cb();
+    },
+  });
+  return { logger: pino({ level: 'debug' }, stream), records };
+}
 
 describe('createTACInstanceCache', () => {
   let tenants: Map<string, Tenant>;
@@ -408,6 +422,42 @@ describe('createTACInstanceCache', () => {
       expect(JSON.stringify(fields)).not.toContain('c2VjcmV0');
     });
 
+    it('masks its own logs when given an app logger', async () => {
+      const { logger, records } = recordingLogger();
+      resolver.mockRejectedValueOnce(
+        new Error('lookup failed for +15555550100 and person@example.com')
+      );
+      await expect(makeCache({ logger }).getTAC(A)).rejects.toThrow('lookup failed');
+
+      expect(records.some(r => r.msg === 'TAC build failed')).toBe(true);
+      expect(JSON.stringify(records)).not.toContain('+15555550100');
+      expect(JSON.stringify(records)).not.toContain('person@example.com');
+    });
+
+    it('logs a failed build with its error message and stack', async () => {
+      const { logger, records } = recordingLogger();
+      resolver.mockRejectedValueOnce(new Error('db down'));
+      await expect(
+        makeCache({ logger, buildRetryBackoffMs: { initial: 2_000, max: 8_000 } }).getTAC(A)
+      ).rejects.toThrow('db down');
+
+      const failed = records.find(r => r.msg === 'TAC build failed')!;
+      expect(failed).toMatchObject({ accountSid: A, waitMs: 2_000 });
+      const err = failed.err as { message: string; stack: string };
+      expect(err.message).toBe('db down');
+      expect(err.stack).toContain('db down');
+    });
+
+    it('names the account and the wait in ms in the backoff error', async () => {
+      resolver.mockRejectedValueOnce(new Error('db down'));
+      const tenantsCache = makeCache({ buildRetryBackoffMs: { initial: 1_000, max: 8_000 } });
+      await expect(tenantsCache.getTAC(A)).rejects.toThrow('db down');
+      vi.advanceTimersByTime(250);
+      await expect(tenantsCache.getTAC(A)).rejects.toThrow(
+        `TAC build for ${A} failed recently; backing off for 750 ms`
+      );
+    });
+
     it('keeps the backoff of a replacement build when an invalidated one finishes later', async () => {
       let finishStale!: (value: unknown) => void;
       resolver
@@ -521,6 +571,66 @@ describe('createTACInstanceCache', () => {
       await vi.advanceTimersByTimeAsync(1_000);
       expect(tenantsCache.size).toBe(1);
       releaseB();
+    });
+
+    it('warns once while every TAC is busy, and again after dropping back under the cap', async () => {
+      const message =
+        'Every cached TAC is busy; holding more than the tenant limit until some go idle';
+      const { logger, records } = recordingLogger();
+      const tenantsCache = makeCache({ logger, maxTenants: 1, sweepIntervalMs: 1_000 });
+      const releaseA = (await tenantsCache.getTAC(A))!.trackActivity();
+      const releaseB = (await tenantsCache.getTAC(B))!.trackActivity();
+      await tenantsCache.getTAC(C);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(records.filter(r => r.msg === message)).toHaveLength(1);
+      expect(records.find(r => r.msg === message)).not.toHaveProperty('accountSid');
+
+      releaseA();
+      releaseB();
+      await vi.advanceTimersByTimeAsync(1_000);
+      (await tenantsCache.getTAC(A))!.trackActivity();
+      await tenantsCache.getTAC(B);
+      expect(records.filter(r => r.msg === message)).toHaveLength(2);
+    });
+
+    it('warns again when invalidate drops back under the cap before a sweep', async () => {
+      const message =
+        'Every cached TAC is busy; holding more than the tenant limit until some go idle';
+      const { logger, records } = recordingLogger();
+      const tenantsCache = makeCache({ logger, maxTenants: 1, sweepIntervalMs: 60_000 });
+      (await tenantsCache.getTAC(A))!.trackActivity();
+      (await tenantsCache.getTAC(B))!.trackActivity();
+      expect(records.filter(r => r.msg === message)).toHaveLength(1);
+
+      tenantsCache.invalidate(B);
+      (await tenantsCache.getTAC(B))!.trackActivity();
+      await tenantsCache.getTAC(C);
+      expect(records.filter(r => r.msg === message)).toHaveLength(2);
+    });
+
+    it('logs evictions with reason idle, invalidate and maxTenants', async () => {
+      const { logger, records } = recordingLogger();
+      const tenantsCache = makeCache({
+        logger,
+        maxTenants: 1,
+        idleTimeoutMs: 10_000,
+        sweepIntervalMs: 10_000,
+      });
+      await tenantsCache.getTAC(A);
+      vi.advanceTimersByTime(1);
+      await tenantsCache.getTAC(B); // evicts A over the cap
+      tenantsCache.invalidate(B);
+      await tenantsCache.getTAC(C);
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      const evictions = records
+        .filter(r => r.msg === 'Evicting TAC')
+        .map(r => [r.accountSid, r.reason]);
+      expect(evictions).toEqual([
+        [A, 'maxTenants'],
+        [B, 'invalidate'],
+        [C, 'idle'],
+      ]);
     });
 
     it('never evicts the TAC it just built', async () => {
