@@ -7,6 +7,16 @@ import { errorLogFields } from '../util/error-log-fields';
 import { redactErrorForLog } from '../util/log-redaction';
 
 /**
+ * Rejects a lookup while the account backs off after a failed build. The server
+ * logs it as a one-line warning: the failure itself was already logged once.
+ *
+ * @internal
+ */
+export class TACBuildBackoffError extends Error {
+  override name = 'TACBuildBackoffError';
+}
+
+/**
  * What {@link TACInstanceCacheOptions.getTACConfigurationForAccountSid} returns
  * for a known account.
  *
@@ -566,7 +576,7 @@ export function createTACInstanceCache<TContext = undefined>(
     const failure = failures.get(accountSid);
     if (failure && failure.retryAt > now) {
       return Promise.reject(
-        new Error(
+        new TACBuildBackoffError(
           `TAC build for ${accountSid} failed recently; backing off for ` +
             `${Math.round(failure.retryAt - now)} ms`
         )

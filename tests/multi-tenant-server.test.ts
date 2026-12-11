@@ -5,7 +5,13 @@ import { createHash } from 'node:crypto';
 import { Writable } from 'node:stream';
 import pino from 'pino';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
-import { TAC, VoiceChannel, SMSChannel, createTACInstanceCache } from '@twilio/tac-core';
+import {
+  TAC,
+  VoiceChannel,
+  SMSChannel,
+  createTACInstanceCache,
+  TACBuildBackoffError,
+} from '@twilio/tac-core';
 import { TACServer } from '@twilio/tac-server';
 import { createTestTAC } from './helpers/tac';
 
@@ -246,6 +252,23 @@ describe('TACServer multi-tenant mode', () => {
         accountSid: A,
         err: expect.objectContaining({ message: 'db down' }),
       });
+    });
+
+    it('logs a backoff rejection as a one-line warning, not a lookup failure', async () => {
+      getTAC.mockRejectedValueOnce(
+        new TACBuildBackoffError(`TAC build for ${A} failed recently; backing off for 750 ms`)
+      );
+      const s = await start();
+      const warn = vi.spyOn(s.fastify.log, 'warn');
+      const error = vi.spyOn(s.fastify.log, 'error');
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(503);
+      const backingOff = warn.mock.calls.find(call => call[1] === 'TAC build backing off');
+      expect(backingOff?.[0]).toEqual({
+        accountSid: A,
+        error: `TAC build for ${A} failed recently; backing off for 750 ms`,
+      });
+      expect(error.mock.calls.find(call => call[1] === 'TAC lookup failed')).toBeUndefined();
     });
 
     it('returns 500 when the tenant TAC has no voice channel', async () => {

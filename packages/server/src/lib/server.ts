@@ -17,6 +17,7 @@ import {
   callEventPathFor,
   errorLogFields,
   shutdownAnalytics,
+  TACBuildBackoffError,
 } from '@twilio/tac-core';
 import type { CallEventKind } from '@twilio/tac-core';
 import { TAC, VoiceChannel, MessagingChannel, createLogger } from '@twilio/tac-core';
@@ -537,7 +538,11 @@ export class TACServer {
     try {
       tac = await this.getTAC!(accountSid, verify);
     } catch (err) {
-      this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'TAC lookup failed');
+      if (err instanceof TACBuildBackoffError) {
+        this.fastify.log.warn({ accountSid, error: err.message }, 'TAC build backing off');
+      } else {
+        this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'TAC lookup failed');
+      }
       return 'unavailable';
     }
     if (tac && tac.getConfig().accountSid !== accountSid) {

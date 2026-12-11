@@ -18,6 +18,7 @@ import {
   VoiceChannel,
   createTACInstanceCache,
   createLogger,
+  TACBuildBackoffError,
   type TACInstanceCache,
   type TACInstanceCacheOptions,
 } from '@twilio/tac-core';
@@ -614,9 +615,11 @@ describe('createTACInstanceCache', () => {
       const tenantsCache = makeCache({ buildRetryBackoffMs: { initial: 1_000, max: 8_000 } });
       await expect(tenantsCache.getTAC(A)).rejects.toThrow('db down');
       vi.advanceTimersByTime(250);
-      await expect(tenantsCache.getTAC(A)).rejects.toThrow(
+      const rejection = tenantsCache.getTAC(A);
+      await expect(rejection).rejects.toThrow(
         `TAC build for ${A} failed recently; backing off for 750 ms`
       );
+      await expect(rejection).rejects.toBeInstanceOf(TACBuildBackoffError);
     });
 
     it('keeps the backoff of a replacement build when an invalidated one finishes later', async () => {
