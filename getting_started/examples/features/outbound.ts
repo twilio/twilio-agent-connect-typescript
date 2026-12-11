@@ -24,9 +24,11 @@
  * For RCS, `TWILIO_RCS_SENDER_ID` or `TWILIO_RCS_SENDER_IDS` must be set.
  * For WhatsApp, `TWILIO_WHATSAPP_NUMBER` or `TWILIO_WHATSAPP_NUMBERS` must be set.
  *
- * On voice, no greeting plays by default: the agent waits for the customer to
- * speak first ("hello?") and introduces itself in reply, as a human caller would.
- * A `--welcome-greeting` may be interrupted by that "hello?".
+ * Replies use Conversation Memory: messaging channels recall it on every
+ * message, voice once per call.
+ *
+ * On voice, the call opens with the channel's default greeting ("Hi! How can I
+ * help?"); `--welcome-greeting` overrides it for this call.
  */
 
 import { parseArgs } from 'node:util';
@@ -116,13 +118,24 @@ config({ path: new URL('../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
-const voiceChannel = new VoiceChannel(tac);
-const smsChannel = new SMSChannel(tac);
+const smsChannel = new SMSChannel(tac, { memoryMode: 'always' });
+const voiceChannel = new VoiceChannel(tac, {
+  memoryMode: 'once',
+  // Channel-wide TwiML applied to every call (inbound + outbound).
+  defaultTwimlOptions: {
+    voice: 'en-US-Journey-D',
+    welcomeGreeting: 'Hi! How can I help?',
+  },
+});
 
 // Only construct RCS channel if rcsSenderId is configured
-const rcsChannel = tac.getConfig().rcsSenderId ? new RCSChannel(tac) : undefined;
+const rcsChannel = tac.getConfig().rcsSenderId
+  ? new RCSChannel(tac, { memoryMode: 'always' })
+  : undefined;
 // Only construct WhatsApp channel if whatsappNumber is configured
-const whatsappChannel = tac.getConfig().whatsappNumber ? new WhatsAppChannel(tac) : undefined;
+const whatsappChannel = tac.getConfig().whatsappNumber
+  ? new WhatsAppChannel(tac, { memoryMode: 'always' })
+  : undefined;
 
 const messagingChannels: MessagingChannel[] = [smsChannel];
 if (rcsChannel) {
