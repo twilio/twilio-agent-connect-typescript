@@ -3,6 +3,7 @@ import { TACConfig } from './config';
 import { createLogger, withScrubbing, type Logger } from './logger';
 import { shutdownAnalytics } from './analytics';
 import type { TACConfigInput } from '../types/config';
+import { ZodError } from 'zod';
 import { errorLogFields } from '../util/error-log-fields';
 import { redactErrorForLog } from '../util/log-redaction';
 
@@ -51,8 +52,9 @@ export interface TACInstanceCacheOptions<TContext = undefined> {
   getTACConfigurationForAccountSid: (
     accountSid: string
   ) =>
-    | Promise<TACConfigurationResult<TContext> | undefined>
+    | Promise<TACConfigurationResult<TContext> | null | undefined>
     | TACConfigurationResult<TContext>
+    | null
     | undefined;
 
   /**
@@ -211,11 +213,19 @@ function positive(name: string, value: unknown): number {
   return value;
 }
 
+/** An unset option takes its default. `null` is not unset: it goes on to the check, which rejects it. */
+function orDefault<T>(value: T | undefined, fallback: T): T {
+  return value === undefined ? fallback : value;
+}
+
 /** An unset value moves only to resolve a conflict with the one that was set. */
 function resolveBackoff(given: { initial?: number; max?: number } | undefined): {
   initial: number;
   max: number;
 } {
+  if (given !== undefined && (typeof given !== 'object' || given === null)) {
+    throw new Error('buildRetryBackoffMs must be an object');
+  }
   const initial =
     given?.initial === undefined
       ? undefined
@@ -243,16 +253,19 @@ function checkOptions<TContext>(options: TACInstanceCacheOptions<TContext>): {
   if (typeof options.configureTACInstance !== 'function') {
     throw new TypeError('configureTACInstance must be callable');
   }
-  const maxTenants = options.maxTenants ?? DEFAULTS.maxTenants;
+  const maxTenants = orDefault(options.maxTenants, DEFAULTS.maxTenants);
   if (!isNumber(maxTenants) || maxTenants < 1 || !Number.isInteger(maxTenants)) {
     throw new Error('maxTenants must be an integer of at least 1');
   }
-  const idleTimeoutMs = positive('idleTimeoutMs', options.idleTimeoutMs ?? DEFAULTS.idleTimeoutMs);
-  const unknownAccountTtlMs = options.unknownAccountTtlMs ?? DEFAULTS.unknownAccountTtlMs;
+  const idleTimeoutMs = positive(
+    'idleTimeoutMs',
+    orDefault(options.idleTimeoutMs, DEFAULTS.idleTimeoutMs)
+  );
+  const unknownAccountTtlMs = orDefault(options.unknownAccountTtlMs, DEFAULTS.unknownAccountTtlMs);
   if (!isNumber(unknownAccountTtlMs) || unknownAccountTtlMs < 0) {
     throw new Error('unknownAccountTtlMs must be a non-negative number');
   }
-  const sweepIntervalMs = options.sweepIntervalMs ?? DEFAULTS.sweepIntervalMs;
+  const sweepIntervalMs = orDefault(options.sweepIntervalMs, DEFAULTS.sweepIntervalMs);
   if (
     !isNumber(sweepIntervalMs) ||
     sweepIntervalMs <= 0 ||
@@ -275,13 +288,21 @@ function checkOptions<TContext>(options: TACInstanceCacheOptions<TContext>): {
 
 /**
  * The config to build from. A `TACConfig` is copied, so tagging the TAC's
- * callback URLs doesn't change the app's object.
+ * callback URLs doesn't change the app's object. A validation error names each
+ * failed field and its schema message, never the values, so it can't log the
+ * tenant's credentials.
  */
-function tenantConfig(accountSid: string, config: Lookup['config']): TACConfig | TACConfigInput {
+function tenantConfig(accountSid: string, config: Lookup['config']): TACConfig {
   if (config instanceof TACConfig) {
     return Object.assign(Object.create(TACConfig.prototype) as TACConfig, config);
   }
-  return { ...config, accountSid };
+  try {
+    return new TACConfig({ ...config, accountSid });
+  } catch (error) {
+    if (!(error instanceof ZodError)) throw error;
+    const issues = error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`);
+    throw new Error(`Invalid configuration: ${issues.join('; ')}`);
+  }
 }
 
 /**
@@ -452,7 +473,8 @@ export function createTACInstanceCache<TContext = undefined>(
       typeof result !== 'object' ||
       result instanceof TACConfig ||
       typeof (result as { config?: unknown }).config !== 'object' ||
-      (result as { config?: unknown }).config === null
+      (result as { config?: unknown }).config === null ||
+      Array.isArray((result as { config?: unknown }).config)
     ) {
       throw new TypeError(WRONG_RESULT_SHAPE);
     }

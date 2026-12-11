@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { Writable } from 'node:stream';
 import pino from 'pino';
+import { resolve } from 'node:path';
+import ts from 'typescript';
+import { ZodError } from 'zod';
 
 const { mockShutdownAnalytics } = vi.hoisted(() => ({
   mockShutdownAnalytics: vi.fn().mockResolvedValue(undefined),
@@ -139,6 +142,7 @@ describe('createTACInstanceCache', () => {
       ['0', () => 0],
       ['an empty string', () => ''],
       ['a result whose config is not an object', () => ({ config: 'not a config' })],
+      ['a result whose config is an array', () => ({ config: [] })],
     ])('rejects %s from the resolver with a TypeError', async (_name, result) => {
       resolver.mockResolvedValue(result());
       const tenantsCache = makeCache();
@@ -167,7 +171,20 @@ describe('createTACInstanceCache', () => {
         config: { ...tenantConfig(A), authToken: '' },
         context: { agent: 'x' },
       });
-      await expect(makeCache().getTAC(A)).rejects.toThrow();
+      await expect(makeCache().getTAC(A)).rejects.toThrow(/^Invalid configuration: authToken: /);
+    });
+
+    it('leaves the config values out of an invalid config error', async () => {
+      resolver.mockResolvedValue({ config: { authToken: 'token-a' }, context: { agent: 'x' } });
+      const error: unknown = await makeCache()
+        .getTAC(A)
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(ZodError);
+      const message = (error as Error).message;
+      expect(message).toMatch(/^Invalid configuration: /);
+      expect(message).toContain('apiKey');
+      expect(message).not.toContain('token-a');
     });
 
     it('awaits an async configureTACInstance before returning the TAC', async () => {
@@ -186,6 +203,39 @@ describe('createTACInstanceCache', () => {
       await makeCache({ logger }).getTAC(A);
       expect(child).toHaveBeenCalledWith({ accountSid: A });
     });
+
+    it('types a resolver that returns null, and requires a context its type does not allow to be missing', () => {
+      const root = resolve(__dirname, '..');
+      const file = resolve(root, 'resolver-types.ts');
+      const source = [
+        "import { createTACInstanceCache, type TACConfigurationResult } from '@twilio/tac-core';",
+        'type Tenant = { name: string };',
+        "const config = { authToken: 'token-a' } as TACConfigurationResult<Tenant>['config'];",
+        'createTACInstanceCache<Tenant>({',
+        '  getTACConfigurationForAccountSid: () => null,',
+        '  configureTACInstance: () => {},',
+        '});',
+        'createTACInstanceCache<Tenant>({',
+        '  getTACConfigurationForAccountSid: async () => null,',
+        '  configureTACInstance: () => {},',
+        '});',
+        'export const missing: TACConfigurationResult<Tenant> = { config };',
+      ].join('\n');
+      const { config } = ts.readConfigFile(resolve(root, 'tsconfig.json'), ts.sys.readFile);
+      const { options } = ts.parseJsonConfigFileContent(config, ts.sys, root);
+      const host = ts.createCompilerHost(options);
+      const getSourceFile = host.getSourceFile.bind(host);
+      host.getSourceFile = (name, version, ...rest) =>
+        resolve(name) === file
+          ? ts.createSourceFile(name, source, version)
+          : getSourceFile(name, version, ...rest);
+      const program = ts.createProgram([file], { ...options, noEmit: true }, host);
+      const errors = ts
+        .getPreEmitDiagnostics(program)
+        .filter(d => d.file && resolve(d.file.fileName) === file)
+        .map(d => d.file!.getLineAndCharacterOfPosition(d.start!).line + 1);
+      expect(errors).toEqual([12]);
+    }, 30_000);
 
     it('allows a resolver with no context', async () => {
       const noContext = createTACInstanceCache({
@@ -297,6 +347,18 @@ describe('createTACInstanceCache', () => {
       expect(configure).toHaveBeenCalledTimes(1);
     });
 
+    it('checks the auth token of a TACConfig', async () => {
+      resolver.mockResolvedValue({
+        config: new TACConfig(tenantConfig(A)),
+        context: { agent: 'x' },
+      });
+      const tenantsCache = makeCache();
+      const seen: string[] = [];
+      expect(await tenantsCache.getTAC(A, token => (seen.push(token), false))).toBeUndefined();
+      expect(await tenantsCache.getTAC(A, token => token === `token-${A}`)).toBeInstanceOf(TAC);
+      expect(seen).toEqual([`token-${A}`]);
+    });
+
     it('builds nothing for a rejected request', async () => {
       const tenantsCache = makeCache();
       expect(await tenantsCache.getTAC(A, () => false)).toBeUndefined();
@@ -347,7 +409,7 @@ describe('createTACInstanceCache', () => {
       expect(records.some(r => r.msg === 'TAC build failed')).toBe(false);
       expect(configure).not.toHaveBeenCalled();
       // Not backed off: the next call reaches the build and fails validation there.
-      await expect(tenantsCache.getTAC(A)).rejects.toThrow();
+      await expect(tenantsCache.getTAC(A)).rejects.toThrow(/^Invalid configuration: /);
       expect(records.some(r => r.msg === 'TAC build failed')).toBe(true);
     });
 
@@ -358,7 +420,7 @@ describe('createTACInstanceCache', () => {
       });
       const tenantsCache = makeCache();
       const verify = (token: string): boolean => token === `token-${A}`;
-      await expect(tenantsCache.getTAC(A, verify)).rejects.toThrow();
+      await expect(tenantsCache.getTAC(A, verify)).rejects.toThrow(/^Invalid configuration: /);
       await expect(tenantsCache.getTAC(A, verify)).rejects.toThrow(/backing off/i);
     });
 
@@ -1142,32 +1204,40 @@ describe('createTACInstanceCache', () => {
     const sweepMessage =
       'sweepIntervalMs must be a positive number of at most 2147483647 milliseconds';
     it.each<[Partial<TACInstanceCacheOptions<Tenant>>, string]>([
-      ...[0, 1.5, NaN, Infinity].map(
+      ...[0, 1.5, NaN, Infinity, true, null].map(
         (value): [Partial<TACInstanceCacheOptions<Tenant>>, string] => [
-          { maxTenants: value },
+          { maxTenants: value as number },
           'maxTenants must be an integer of at least 1',
         ]
       ),
-      ...[0, NaN, Infinity].map((value): [Partial<TACInstanceCacheOptions<Tenant>>, string] => [
-        { idleTimeoutMs: value },
-        'idleTimeoutMs must be a positive number',
-      ]),
-      ...[-1, NaN, Infinity].map((value): [Partial<TACInstanceCacheOptions<Tenant>>, string] => [
-        { unknownAccountTtlMs: value },
-        'unknownAccountTtlMs must be a non-negative number',
-      ]),
-      ...[0, -1, NaN, Infinity, 2_147_483_648].map(
+      ...[0, NaN, Infinity, null].map(
         (value): [Partial<TACInstanceCacheOptions<Tenant>>, string] => [
-          { sweepIntervalMs: value },
+          { idleTimeoutMs: value as number },
+          'idleTimeoutMs must be a positive number',
+        ]
+      ),
+      ...[-1, NaN, Infinity, null].map(
+        (value): [Partial<TACInstanceCacheOptions<Tenant>>, string] => [
+          { unknownAccountTtlMs: value as number },
+          'unknownAccountTtlMs must be a non-negative number',
+        ]
+      ),
+      ...[0, -1, NaN, Infinity, 2_147_483_648, null].map(
+        (value): [Partial<TACInstanceCacheOptions<Tenant>>, string] => [
+          { sweepIntervalMs: value as number },
           sweepMessage,
         ]
       ),
       ...(['initial', 'max'] as const).flatMap(name =>
-        [0, -1, NaN, Infinity].map((value): [Partial<TACInstanceCacheOptions<Tenant>>, string] => [
-          { buildRetryBackoffMs: { [name]: value } },
-          `buildRetryBackoffMs.${name} must be a positive number`,
-        ])
+        [0, -1, NaN, Infinity, null].map(
+          (value): [Partial<TACInstanceCacheOptions<Tenant>>, string] => [
+            { buildRetryBackoffMs: { [name]: value as number } },
+            `buildRetryBackoffMs.${name} must be a positive number`,
+          ]
+        )
       ),
+      [{ buildRetryBackoffMs: null as never }, 'buildRetryBackoffMs must be an object'],
+      [{ buildRetryBackoffMs: 5 as never }, 'buildRetryBackoffMs must be an object'],
       [
         { buildRetryBackoffMs: { initial: 10, max: 5 } },
         'buildRetryBackoffMs.initial must not be greater than buildRetryBackoffMs.max',

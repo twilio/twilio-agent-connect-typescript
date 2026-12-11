@@ -975,6 +975,51 @@ describe('TACServer multi-tenant mode', () => {
       await cache.shutdown();
     });
 
+    it("logs the cache's backoff rejection as a one-line warning, on HTTP and WebSocket", async () => {
+      const cache = createTACInstanceCache({
+        getTACConfigurationForAccountSid: accountSid => ({ config: tenantConfig(accountSid) }),
+        configureTACInstance: () => {
+          throw new Error('agent setup failed');
+        },
+        buildRetryBackoffMs: { initial: 60_000 },
+      });
+      server = new TACServer({ getTAC: cache.getTAC, port });
+      await server.start();
+      const warn = vi.spyOn(server.fastify.log, 'warn');
+      const error = vi.spyOn(server.fastify.log, 'error');
+      const backingOff = (): unknown[][] =>
+        warn.mock.calls.filter(call => call[1] === 'TAC build backing off');
+
+      const failed = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(failed.status).toBe(503);
+      expect(error.mock.calls.filter(call => call[1] === 'TAC lookup failed')).toHaveLength(1);
+      expect(backingOff()).toHaveLength(0);
+
+      const rejected = await postForm('/twiml', { AccountSid: A, CallSid: 'CA2' }, token(A));
+      expect(rejected.status).toBe(503);
+      expect(backingOff()).toHaveLength(1);
+      expect(backingOff()[0]![0]).toEqual({
+        accountSid: A,
+        error: expect.stringMatching(
+          new RegExp(`^TAC build for ${A} failed recently; backing off`)
+        ),
+      });
+
+      const signature = twilio.getExpectedTwilioSignature(token(A), `wss://localhost:${port}/ws`, {
+        accountSid: A,
+      });
+      const ws = new WebSocket(`ws://localhost:${port}/ws?accountSid=${A}`, {
+        headers: { 'x-twilio-signature': signature },
+      });
+      expect(await new Promise<number>(resolve => ws.on('close', resolve))).toBe(1011);
+      expect(backingOff()).toHaveLength(2);
+      expect(error.mock.calls.filter(call => call[1] === 'TAC lookup failed')).toHaveLength(1);
+
+      await server.stop();
+      server = undefined;
+      await cache.shutdown();
+    });
+
     it('builds no TAC for a forged WebSocket upgrade', async () => {
       const { configured, stop } = await startWithCache();
       const signature = twilio.getExpectedTwilioSignature(token(B), `wss://localhost:${port}/ws`, {

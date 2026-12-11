@@ -84,7 +84,7 @@ console.log(
 );
 
 const server = new TACServer({ getTAC: tacs.getTAC });
-// Runs once the server has closed and its calls have drained.
+// Runs when the server closes. On a shutdown signal, that is after open calls have drained.
 server.fastify.addHook('onClose', () => tacs.shutdown());
 
 server.start().catch(error => {

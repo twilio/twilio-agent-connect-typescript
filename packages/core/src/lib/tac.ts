@@ -890,9 +890,8 @@ export class TAC {
    * Mark work in progress on this TAC: a request being handled or a live
    * WebSocket. Call the returned function when it ends (extra calls are
    * ignored). `TACServer` does this for every request and connection it
-   * serves, so a cache can tell from {@link isIdle} whether evicting this TAC
-   * would cut something off. Call it yourself only for work you run outside
-   * `TACServer`.
+   * serves, so the instance cache never evicts a TAC in use. Call it yourself
+   * only for work you run outside `TACServer`.
    */
   public trackActivity(): () => void {
     this.openActivities++;
