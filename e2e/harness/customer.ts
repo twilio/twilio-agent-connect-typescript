@@ -98,13 +98,20 @@ export class Customer {
       if (match) {
         return { body: match.body, from: match.from };
       }
-      // With the direction, a reply sent but never delivered shows as outbound only.
-      latest = messages.slice(0, 5).map(m => `${m.direction}: ${m.body ?? ''}`);
+      // No bodies: other messages between these numbers may be listed too. With
+      // the direction, a reply sent but never delivered shows as outbound only.
+      latest = messages
+        .slice(0, 5)
+        .map(
+          m =>
+            `${m.sid} ${m.direction} ${m.status}` +
+            (m.body?.includes(contains) ? ' (this test)' : '')
+        );
       await sleep(pollIntervalMs);
     }
     throw new Error(
       `No SMS from ${this.agentNumber} to ${this.number} containing ${JSON.stringify(contains)} ` +
-        `within ${timeoutMs / 1000}s. Latest bodies, newest first: ${JSON.stringify(latest)}`
+        `within ${timeoutMs / 1000}s. Latest messages, newest first: ${JSON.stringify(latest)}`
     );
   }
 }
