@@ -106,9 +106,10 @@ describe('TACServer multi-tenant mode', () => {
   async function postJson(
     path: string,
     payload: unknown,
-    signer: string | undefined
+    signer: string | undefined,
+    rawBody?: string
   ): Promise<Response> {
-    const body = JSON.stringify(payload);
+    const body = rawBody ?? JSON.stringify(payload);
     const hash = createHash('sha256').update(body).digest('hex');
     const sep = path.includes('?') ? '&' : '?';
     const signedPath = `${path}${sep}bodySHA256=${hash}`;
@@ -737,6 +738,8 @@ describe('TACServer multi-tenant mode', () => {
         400,
         { error: 'Invalid JSON body' },
       ],
+      ['NaN', '{"a": NaN}', 'application/json', 400, { error: 'Invalid JSON body' }],
+      ['-Infinity', '{"a": -Infinity}', 'application/json', 400, { error: 'Invalid JSON body' }],
       [
         'a JSON body that is not an object',
         '[]',
@@ -761,6 +764,19 @@ describe('TACServer multi-tenant mode', () => {
         expect(getTAC).not.toHaveBeenCalled();
       }
     );
+
+    it('accepts a signed JSON body that starts with a byte-order mark', async () => {
+      const a = await messagingTenant(A);
+      tenants.set(A, { tac: a.tac, voice: undefined as never });
+      const process = vi.spyOn(a.sms, 'processWebhook').mockResolvedValue(undefined);
+      await start();
+
+      const payload = { eventType: 'X', data: { accountId: A } };
+      const res = await postJson('/webhook', payload, token(A), `\uFEFF${JSON.stringify(payload)}`);
+      await a.tac.whenIdle();
+      expect(res.status).toBe(200);
+      expect(process).toHaveBeenCalledWith(payload, undefined);
+    });
 
     it('checks a request with no body and no content type as an empty form', async () => {
       await start();

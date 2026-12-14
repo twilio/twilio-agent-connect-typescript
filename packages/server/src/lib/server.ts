@@ -1096,7 +1096,9 @@ export class TACServer {
       if (this.fastify.hasContentTypeParser('application/json')) {
         this.fastify.removeContentTypeParser('application/json');
       }
-      const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+      // Keep a leading byte-order mark: it is part of the bytes Twilio signed, and
+      // the JSON parser skips it.
+      const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
       this.fastify.addContentTypeParser(
         'application/json',
         { parseAs: 'buffer' },
