@@ -52,7 +52,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
-    "@openai/agents": "^0.8.5",
+    "@openai/agents": "^0.23.2",
     "@shipgirl/typedoc-plugin-versions": "^0.3.2",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.18.1",
@@ -87,7 +87,7 @@
     "zod": "^4.6.6"
   },
   "peerDependencies": {
-    "@openai/agents": "^0.8.0"
+    "@openai/agents": ">=0.8.0 <1"
   },
   "peerDependenciesMeta": {
     "@openai/agents": {
