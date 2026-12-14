@@ -17,7 +17,7 @@ export type {
 
 // Configuration management
 export { TACConfig, callEventPathFor } from './lib/config';
-export { createTACInstanceCache } from './lib/tac-instance-cache';
+export { createTACInstanceCache, TACBuildBackoffError } from './lib/tac-instance-cache';
 export type {
   TACInstanceCache,
   TACInstanceCacheOptions,

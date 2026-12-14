@@ -54,15 +54,22 @@ describe('TAC activity tracking', () => {
     expect(tac.isIdle()).toBe(true);
   });
 
-  it('records when it last went idle', () => {
-    expect(tac.lastActiveAt).toBe(1_000);
+  it('records when it last went idle, on the performance.now() clock', () => {
+    const created = performance.now();
+    expect(tac.lastActiveAt).toBe(created);
     const release = tac.trackActivity();
-    vi.setSystemTime(5_000);
-    expect(tac.lastActiveAt).toBe(5_000); // busy counts as active now
-    vi.setSystemTime(7_000);
+    vi.advanceTimersByTime(4_000);
+    expect(tac.lastActiveAt).toBe(created + 4_000); // busy counts as active now
+    vi.advanceTimersByTime(2_000);
     release();
-    vi.setSystemTime(9_000);
-    expect(tac.lastActiveAt).toBe(7_000);
+    vi.advanceTimersByTime(2_000);
+    expect(tac.lastActiveAt).toBe(created + 6_000);
+  });
+
+  it('ignores wall-clock jumps', () => {
+    const before = tac.lastActiveAt;
+    vi.setSystemTime(Date.now() + 86_400_000);
+    expect(tac.lastActiveAt).toBe(before);
   });
 
   it('whenIdle resolves at once when idle', async () => {
@@ -94,15 +101,14 @@ describe('TAC.shutdown analytics flush', () => {
     expect(mockShutdownAnalytics).toHaveBeenCalledTimes(1);
   });
 
-  it('skips the flush with flushAnalytics: false, and still shuts down channels', async () => {
+  it('shuts down its channels', async () => {
     const tac = await TAC.create({
       config: { ...config, voicePublicDomain: 'agents.example.com' },
     });
     const voice = new VoiceChannel(tac);
     tac.registerChannel(voice);
     const channelShutdown = vi.spyOn(voice, 'shutdown');
-    tac.shutdown({ flushAnalytics: false });
-    expect(mockShutdownAnalytics).not.toHaveBeenCalled();
+    tac.shutdown();
     expect(channelShutdown).toHaveBeenCalledTimes(1);
     expect(tac.getChannel('voice')).toBeUndefined();
   });

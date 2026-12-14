@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "twilio-agent-connect": "file:../../..",
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.4.5",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
