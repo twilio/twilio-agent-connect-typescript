@@ -117,10 +117,29 @@ export function redactErrorContext(context?: Record<string, unknown>): Record<st
   return out;
 }
 
+const typeOnlyErrors = new WeakSet<Error>();
+
+/**
+ * Mark an error whose message or stack may hold sensitive data (e.g. a DTMF
+ * digit embedded by app code), so every logger that goes through
+ * {@link redactErrorForLog} logs only its type. The error object itself is left
+ * untouched for the app's `onError` callback.
+ *
+ * @internal
+ */
+export function markErrorTypeOnlyForLog<E extends Error>(error: E): E {
+  typeOnlyErrors.add(error);
+  return error;
+}
+
 /**
  * Prepare a caught error for logging. A `SyntaxError` from `JSON.parse`
- * quotes the input it failed on, so only its type is logged.
+ * quotes the input it failed on, and an error marked with
+ * {@link markErrorTypeOnlyForLog} may hold sensitive data, so for those only
+ * the type is logged.
  */
 export function redactErrorForLog(error: unknown): unknown {
-  return error instanceof SyntaxError ? { type: error.name } : error;
+  if (error instanceof SyntaxError) return { type: error.name };
+  if (error instanceof Error && typeOnlyErrors.has(error)) return { type: error.name };
+  return error;
 }
