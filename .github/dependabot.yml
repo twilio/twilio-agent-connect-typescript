@@ -18,7 +18,6 @@ updates:
       - "/getting_started/examples/openai-realtime"
       - "/getting_started/examples/openai-streaming"
       - "/getting_started/examples/outbound"
-      - "/getting_started/examples/overview"
       - "/getting_started/examples/rcs"
       - "/getting_started/examples/relay-only"
       - "/getting_started/examples/voice-call-events"

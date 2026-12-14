@@ -38,12 +38,12 @@ Create services manually through the [Twilio Console](https://1console.twilio.co
 
 TAC includes examples for different integration approaches, all under `examples/`. They come in two layouts while the examples move to the same layout as the [Python SDK](https://github.com/twilio/twilio-agent-connect-python):
 
-- **Single files** in `examples/features/` and `examples/partners/`. They share the root `package.json`, so one `npm install` covers them, and they run against the SDK source with no build step.
+- **Single files**: `examples/overview.ts` and those in `examples/features/` and `examples/partners/`. They share the root `package.json`, so one `npm install` covers them, and they run against the SDK source with no build step.
 - **Self-contained npm projects** in the other folders, each with its own `package.json`.
 
 ### Framework-Agnostic Example
 
-- **[`overview/`](examples/overview/)** — The core TAC pattern with no LLM SDK: memory injected into the system prompt with `MemoryPromptBuilder`, and a placeholder where any LLM call goes
+- **[`overview.ts`](examples/overview.ts)** — The core TAC pattern with no LLM SDK: memory injected into the system prompt with `MemoryPromptBuilder`, and a placeholder where any LLM call goes
 
 ### Partner SDK Examples
 
@@ -187,7 +187,7 @@ See [`examples/.env.example`](examples/.env.example) for all available configura
 
 ## Next Steps
 
-- Start with `examples/overview/` to learn the core memory injection pattern
+- Start with `examples/overview.ts` to learn the core memory injection pattern
 - Try the partner SDK examples, such as `examples/partners/openai-chat-completions.ts`, for production-ready integrations
 - Customize the agent's behavior by modifying the message handler in `examples/partners/openai-chat-completions.ts`
 - Add tool calling to enable agent actions beyond text responses

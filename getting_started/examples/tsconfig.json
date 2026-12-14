@@ -5,7 +5,7 @@
     "rootDir": "../..",
     "declaration": false,
     "declarationMap": false,
-    // Run features/ and partners/ against the SDK source, with no build step.
+    // Run overview.ts, features/ and partners/ against the SDK source, with no build step.
     // `paths` replaces the root's, so the package aliases are repeated here.
     "paths": {
       "twilio-agent-connect": ["../../src/index.ts"],
@@ -14,6 +14,6 @@
       "@twilio/tac-server": ["../../packages/server/src/index.ts"]
     }
   },
-  "include": ["features/**/*.ts", "partners/**/*.ts"],
+  "include": ["overview.ts", "features/**/*.ts", "partners/**/*.ts"],
   "exclude": ["**/node_modules"]
 }
