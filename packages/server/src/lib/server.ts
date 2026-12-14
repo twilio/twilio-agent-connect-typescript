@@ -365,7 +365,11 @@ export class TACServer {
 
       // Register explicitly passed channels so their messages reach onMessageReady
       // and tac.shutdown() stops them. Channels resolved from tac.getChannel() are
-      // already registered, which makes this a no-op for them.
+      // already registered, which makes this a no-op for them. Every channel is
+      // checked first so a failed construction leaves tac's channels untouched.
+      if (webhookChannels.some(channel => !channel.isBuiltFor(tac))) {
+        throw new Error('Channel was built for another TAC instance');
+      }
       for (const channel of webhookChannels) {
         tac.registerChannel(channel);
       }
