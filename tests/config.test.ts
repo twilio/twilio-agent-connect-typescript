@@ -361,6 +361,12 @@ describe('TACConfig', () => {
       delete process.env.TWILIO_VOICE_ACTION_PATH;
     });
 
+    it('trims a voice path passed to the constructor', () => {
+      const config = new TACConfig({ ...getTestConfigData(), voiceWebsocketPath: ' /ws ' });
+
+      expect(config.voiceWebsocketPath).toBe('/ws');
+    });
+
     it('should reject a voice path without a leading slash', () => {
       setRequiredEnvVars();
       process.env.TWILIO_VOICE_WEBSOCKET_PATH = 'ws';

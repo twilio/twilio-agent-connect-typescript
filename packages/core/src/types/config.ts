@@ -57,18 +57,6 @@ export const DEFAULT_VOICE_PATHS = {
 } as const;
 
 /**
- * The voice route paths alone, for a multi-tenant `TACServer`, which registers
- * routes before any tenant's `TACConfig` exists.
- *
- * @internal
- */
-export const VoiceRoutePathsSchema = z.object({
-  voiceWebsocketPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceWebsocketPath),
-  voiceActionPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceActionPath),
-  voiceCallEventPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceCallEventPath),
-});
-
-/**
  * Schema for a public host (`voicePublicDomain`, `instancePublicDomain`).
  * Whitespace, schemes (https://, wss://), and trailing slashes are stripped;
  * anything else is passed through as given.
