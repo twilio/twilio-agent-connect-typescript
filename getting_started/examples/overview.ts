@@ -12,8 +12,19 @@
  * 3. Pass that prompt to whatever LLM you use, and return its reply: TAC sends
  *    the returned string back on the channel the message arrived on.
  *
- * The LLM call is simulated, so this runs without any LLM credentials. For a
- * real integration, see the `openai/` example.
+ * The LLM call is simulated, so this runs without any LLM credentials. To add
+ * your LLM, replace the simulated reply with a call that takes `systemPrompt`
+ * and the conversation history. For a complete integration, see
+ * `partners/openai-chat-completions.ts`.
+ *
+ * Usage (from the repository root):
+ *   npm run example -- getting_started/examples/overview.ts
+ *
+ * Requires only the usual TAC env vars in `getting_started/examples/.env` (no
+ * LLM API key). Point your Conversation Configuration's webhook at
+ * `https://<domain>/webhook` and your phone number's voice webhook at
+ * `https://<domain>/twiml`; see "Configure Twilio Webhooks" in
+ * `getting_started/README.md`.
  */
 
 import { config } from 'dotenv';
@@ -26,8 +37,8 @@ import {
   MemoryPromptBuilder,
 } from 'twilio-agent-connect';
 
-// Load environment variables from parent directory
-config({ path: '../.env' });
+// Load getting_started/examples/.env, wherever the example is run from
+config({ path: new URL('.env', import.meta.url) });
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
 

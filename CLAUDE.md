@@ -20,6 +20,7 @@ npm run clean          # Remove build output
 npm run test           # Run tests once (vitest --run)
 npm run test:watch     # Run tests in watch mode
 npm run test:coverage  # Run tests with v8 coverage
+npm run e2e            # Live end-to-end suite against real Twilio (not in CI; see e2e/README.md)
 npm run lint           # ESLint check
 npm run lint:fix       # ESLint with auto-fix
 npm run format         # Prettier format
@@ -32,9 +33,9 @@ npm run example:overview   # Also example:getting-started, example:chat, example
 npm run example -- getting_started/examples/<features|partners>/<file>.ts  # Run a single-file example
 ```
 
-ESLint covers `packages/*/src`, `src`, `getting_started/twilio-setup/src` and `getting_started/examples/{features,partners}`; Prettier covers those plus all of `getting_started/`; neither runs on `tests/`. The root `tsconfig.json` excludes `getting_started/`.
+ESLint covers `packages/*/src`, `src`, `getting_started/twilio-setup/src`, `getting_started/examples/{overview.ts,features,partners}`, `e2e/` and `.claude/skills/e2e/`; Prettier covers those plus all of `getting_started/`; neither runs on `tests/`. The root `tsconfig.json` excludes `getting_started/`.
 
-Examples are moving to the Python SDK's layout. Those in `getting_started/examples/features/` and `partners/` are single files with no `package.json`: their dependencies are root `devDependencies`, and `getting_started/examples/tsconfig.json` maps `twilio-agent-connect` to `src/index.ts`, so `npm run example -- <path>` (`tsx --tsconfig getting_started/examples/tsconfig.json`) runs them against the SDK source with no build. The mapping lives there, not in the root `tsconfig.json`, because the other examples' tsconfigs extend the root one and would then type-check the SDK source against their own `rootDir`. The other examples are still self-contained npm projects that install the built SDK via `file:../../..`.
+Examples are moving to the Python SDK's layout. `getting_started/examples/overview.ts` and those in `features/` and `partners/` are single files with no `package.json`: their dependencies are root `devDependencies`, and `getting_started/examples/tsconfig.json` maps `twilio-agent-connect` to `src/index.ts`, so `npm run example -- <path>` (`tsx --tsconfig getting_started/examples/tsconfig.json`) runs them against the SDK source with no build. The mapping lives there, not in the root `tsconfig.json`, because the other examples' tsconfigs extend the root one and would then type-check the SDK source against their own `rootDir`. The other examples are still self-contained npm projects that install the built SDK via `file:../../..`.
 
 ## Package Structure
 
@@ -56,7 +57,8 @@ packages/
 
 src/index.ts             # Root re-export of all three packages (the single build entry)
 tests/                   # Flat Vitest suite (*.test.ts) plus tests/helpers/ (tac, voice-invariants)
-getting_started/         # Examples (examples/features/*, examples/partners/*, plus self-contained examples/*) and the twilio-setup/ wizard
+e2e/                     # Live end-to-end suite (*.e2e.ts, own vitest.config.ts): runs examples against real Twilio
+getting_started/         # Examples (examples/overview.ts, examples/features/*, examples/partners/*, plus self-contained examples/*) and the twilio-setup/ wizard
 docs/                    # TypeDoc output (gitignored, published to gh-pages by CI)
 ```
 
@@ -181,6 +183,8 @@ Tests live in `tests/` and use Vitest (globals, node environment). `tests/setup.
 - Mock HTTP with `axios-mock-adapter` (or `vi.mock`) rather than calling Twilio
 - Use `tests/helpers/tac.ts` to build a TAC instance, and the voice invariants in `tests/helpers/voice-invariants.ts` after tests that end a call
 
+`e2e/` is a separate, live suite mirroring the Python SDK's: `npm run e2e` (or the `/e2e` skill, `.claude/skills/e2e/`) starts an example from `getting_started/examples` unchanged on port 8000 and texts and calls it from a customer number in `e2e/.env`, through a tunnel the user runs. It costs a few cents a run and is not part of `npm test` or CI. Only examples that answer without an LLM are covered (`overview.ts`, SMS and voice).
+
 CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, typecheck, tests on Node 22.13 and 24, lint and typecheck of the `chat` example, and a package build that smoke-imports `dist/`.
 
 ## Documentation
@@ -193,6 +197,7 @@ CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, type
 ## Releases, Skills and PRs
 
 - `/create-release-pr` (`.claude/skills/create-release-pr/`) bumps the version in `package.json` and opens a release PR. `.github/workflows/release.yml` publishes to npm (with provenance) when a GitHub release is published.
+- `/e2e` (`.claude/skills/e2e/`) checks the env files, runs the live e2e suite and reports the run in chat.
 - `/sync-to-python-sdk` (`.claude/skills/sync-to-python-sdk/`) ports a merged change to twilio-agent-connect-python. Behavior changes should land in both SDKs.
 - When creating PRs, read and fill in `.github/PULL_REQUEST_TEMPLATE.md`.
 

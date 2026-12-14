@@ -12,7 +12,12 @@ export default tseslint.config(
       sourceType: 'module',
       globals: { ...globals.node, ...globals.es2022 },
       parserOptions: {
-        projectService: true,
+        // tsconfig.json's default include skips dot-folders, so the skill
+        // scripts are type-checked with its options here instead.
+        projectService: {
+          allowDefaultProject: ['.claude/skills/e2e/*.ts'],
+          defaultProject: 'tsconfig.json',
+        },
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -28,6 +33,7 @@ export default tseslint.config(
     // Example hooks stay async even when the sample body does no I/O, so a
     // reader can drop a database or API call into them without reshaping it.
     files: [
+      'getting_started/examples/overview.ts',
       'getting_started/examples/features/**/*.ts',
       'getting_started/examples/partners/**/*.ts',
     ],
