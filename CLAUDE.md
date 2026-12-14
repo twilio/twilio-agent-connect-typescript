@@ -159,7 +159,7 @@ const voiceChannel = new VoiceChannel(tac, {
 voiceChannel.onInboundCallTwiml(async req => ({ /* per-call overrides */ }));
 ```
 
-Outbound calls take per-call `twimlOptions`. **See full example**: `getting_started/examples/voice-twiml-customization/`
+Outbound calls take per-call `twimlOptions`. **See full example**: `getting_started/examples/features/voice-twiml-customization.ts`
 
 ## Memory Retrieval Control
 

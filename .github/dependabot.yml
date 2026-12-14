@@ -16,13 +16,6 @@ updates:
       - "/getting_started/examples/gpt-live"
       - "/getting_started/examples/handoff"
       - "/getting_started/examples/openai-realtime"
-      - "/getting_started/examples/openai-streaming"
       - "/getting_started/examples/outbound"
-      - "/getting_started/examples/rcs"
-      - "/getting_started/examples/relay-only"
-      - "/getting_started/examples/voice-call-events"
-      - "/getting_started/examples/voice-dtmf"
-      - "/getting_started/examples/voice-twiml-customization"
-      - "/getting_started/examples/whatsapp"
     schedule:
       interval: "weekly"

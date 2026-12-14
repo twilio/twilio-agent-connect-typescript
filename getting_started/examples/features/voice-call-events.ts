@@ -3,7 +3,8 @@
  *
  * Places an outbound ConversationRelay call with answering machine detection and
  * recording enabled, then reacts to Twilio's call webhooks: hang up on
- * voicemail, log call disposition and recordings. Each handler is optional.
+ * voicemail, log which calls went unreached, and log recordings. Each handler
+ * is optional.
  *
  * TACServer registers the routes and auto-wires their URLs from
  * TWILIO_VOICE_PUBLIC_DOMAIN, so there's no webhook setup here.
@@ -16,15 +17,15 @@
  * Required env vars: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_API_KEY,
  * TWILIO_API_SECRET, TWILIO_PHONE_NUMBER, TWILIO_VOICE_PUBLIC_DOMAIN
  *
- * Usage:
- *   npm run dev -- --to +16505551234
+ * Usage (from the repository root):
+ *   npm run example -- getting_started/examples/features/voice-call-events.ts --to +16505551234
  */
 
 import { parseArgs } from 'node:util';
 import { config } from 'dotenv';
 import { TAC, TACConfig, VoiceChannel, TACServer } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 
 const { values } = parseArgs({
   options: { to: { type: 'string' } },
@@ -32,7 +33,9 @@ const { values } = parseArgs({
 });
 
 if (!values.to) {
-  console.error('Usage: npm run dev -- --to +16505551234');
+  console.error(
+    'Usage: npm run example -- getting_started/examples/features/voice-call-events.ts --to +16505551234'
+  );
   process.exit(1);
 }
 const to = values.to;
@@ -52,6 +55,9 @@ voiceChannel.onCallStatus(async event => {
   // have one yet.
   const session = await voiceChannel.resolveConversationSessionByCallSid(event.callSid);
   console.log(`[STATUS] session lookup -> ${session?.conversationId ?? 'none'}`);
+  if (event.isUnreached) {
+    console.log(`[STATUS] ${event.callSid} unreached — queue retry`);
+  }
 });
 
 voiceChannel.onAmd(async event => {

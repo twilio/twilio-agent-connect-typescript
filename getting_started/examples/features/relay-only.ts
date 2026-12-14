@@ -1,19 +1,35 @@
 /**
- * Example: Voice-Only Mode (ConversationRelay)
+ * Feature: ConversationRelay-only mode — pure ConversationRelay without
+ * Conversation Orchestrator.
  *
- * Demonstrates TAC in voice-only mode using ConversationRelay with streaming.
- * This is the simplest way to get started — only requires Twilio account
- * credentials and a phone number. Conversation state is managed locally.
+ * When `TWILIO_CONVERSATION_CONFIGURATION_ID` is unset, TAC runs in
+ * ConversationRelay-only (voice-only) mode:
+ * - VoiceChannel works with ConversationRelay only (no CO conversation, no
+ *   Memory), and the call SID is the conversation ID.
+ * - Messaging channels (SMS, Chat, ...) throw at construction.
+ * - `tac.retrieveMemory()` returns an empty response.
  *
- * Required env vars: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_API_KEY, TWILIO_API_SECRET, TWILIO_PHONE_NUMBER
+ * Use this when you want TAC's voice plumbing (TwiML, WebSocket, callbacks)
+ * but bring your own memory and state layer. Replies stream to the caller
+ * token by token.
+ *
+ * Requires `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_API_KEY`,
+ * `TWILIO_API_SECRET`, `TWILIO_PHONE_NUMBER`, `TWILIO_VOICE_PUBLIC_DOMAIN` and
+ * `OPENAI_API_KEY`, and `TWILIO_CONVERSATION_CONFIGURATION_ID` must NOT be set.
+ *
+ * Usage (from the repository root). If your `.env` sets a Conversation
+ * Configuration for the other examples, blank it for this run: a variable set
+ * in the shell, even to an empty value, wins over `.env`.
+ *   TWILIO_CONVERSATION_CONFIGURATION_ID= npm run example -- getting_started/examples/features/relay-only.ts
  */
 
 import { config } from 'dotenv';
-import { Agent, run } from '@openai/agents';
+import { Agent, run, setTracingDisabled } from '@openai/agents';
 import type { AgentInputItem } from '@openai/agents';
 import { TAC, TACConfig, VoiceChannel, TACServer } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
+setTracingDisabled(true);
 
 const agent = new Agent({
   name: 'relay-only-agent',
@@ -29,7 +45,8 @@ const tac = await TAC.create({ config: TACConfig.fromEnv() });
 
 if (tac.isOrchestratorEnabled()) {
   throw new Error(
-    'This example expects voice-only mode — unset TWILIO_CONVERSATION_CONFIGURATION_ID.'
+    'This example expects ConversationRelay-only mode — unset TWILIO_CONVERSATION_CONFIGURATION_ID ' +
+      '(run it with TWILIO_CONVERSATION_CONFIGURATION_ID= to blank the value in .env).'
   );
 }
 
@@ -54,10 +71,10 @@ tac.onMessageReady(async ({ conversationId, message, abortSignal }) => {
 
   const streamedResult = await run(agent, conversationHistory[convId], {
     stream: true,
-    signal: abortSignal,
+    ...(abortSignal && { signal: abortSignal }),
   });
 
-  async function* tokenStream() {
+  async function* tokenStream(): AsyncGenerator<string> {
     for await (const chunk of streamedResult.toTextStream()) {
       yield chunk;
     }
@@ -75,6 +92,7 @@ tac.onMessageReady(async ({ conversationId, message, abortSignal }) => {
     conversationHistory[convId].push({
       type: 'message',
       role: 'assistant',
+      status: 'completed',
       content: [{ type: 'output_text', text: fullResponse }],
     });
   }
@@ -91,6 +109,7 @@ tac.onInterrupt(({ conversationId, utteranceUntilInterrupt }) => {
       history[i] = {
         type: 'message',
         role: 'assistant',
+        status: 'incomplete',
         content: [{ type: 'output_text', text: utteranceUntilInterrupt }],
       };
       history.splice(i + 1);
@@ -100,7 +119,7 @@ tac.onInterrupt(({ conversationId, utteranceUntilInterrupt }) => {
 });
 
 tac.onConversationEnded(({ session }) => {
-  const convId = session.conversationId as string;
+  const convId = session.conversationId;
   delete conversationHistory[convId];
   console.log(`Conversation ${convId} ended, history cleaned up`);
 });
