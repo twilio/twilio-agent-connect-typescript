@@ -391,8 +391,9 @@ export class TACConfig {
  * otherwise `url` unchanged.
  *
  * Only the query changes: the first `accountSid` parameter is replaced in
- * place and any others are dropped, else `accountSid` is appended. Everything
- * else stays exactly as written.
+ * place and any others are dropped, else `accountSid` is appended. Names are
+ * compared percent-decoded, as the server reads them, so `%61ccountSid` is
+ * replaced too. Everything else stays exactly as written.
  *
  * @internal
  */
@@ -413,7 +414,7 @@ export function tagCallbackUrl(
   const segments: string[] = [];
   let tagged = false;
   for (const segment of query ? query.split('&') : []) {
-    if (segment.split('=', 1)[0] !== 'accountSid') {
+    if (decodedQueryKey(segment) !== 'accountSid') {
       segments.push(segment);
     } else if (!tagged) {
       segments.push(tag);
@@ -424,6 +425,16 @@ export function tagCallbackUrl(
     segments.push(tag);
   }
   return `${base}?${segments.join('&')}${fragment}`;
+}
+
+function decodedQueryKey(segment: string): string {
+  const key = segment.split('=', 1)[0] ?? segment;
+  try {
+    return decodeURIComponent(key);
+  } catch {
+    // A malformed escape can't decode to `accountSid` either way; Python's unquote keeps it as is.
+    return key;
+  }
 }
 
 /**

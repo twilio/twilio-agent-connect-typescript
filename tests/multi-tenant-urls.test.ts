@@ -150,6 +150,18 @@ describe('accountSid in callback URLs', () => {
       'wss://agents.example.com/ws?accountsid=AC1&a=1&&b',
       'wss://agents.example.com/ws?accountsid=AC1&a=1&&b&accountSid={sid}',
     ],
+    [
+      'wss://agents.example.com/ws?%61ccountSid=AC1&a=1',
+      'wss://agents.example.com/ws?accountSid={sid}&a=1',
+    ],
+    [
+      'wss://agents.example.com/ws?a=1&accountSid=AC1&%61ccount%53id=AC2',
+      'wss://agents.example.com/ws?a=1&accountSid={sid}',
+    ],
+    [
+      'wss://agents.example.com/ws?%E0%A4%A=1&%zzaccountSid=2',
+      'wss://agents.example.com/ws?%E0%A4%A=1&%zzaccountSid=2&accountSid={sid}',
+    ],
   ])('changes only the accountSid in the query of %s', (url, tagged) => {
     const config = makeConfig({}, true);
     expect(tagCallbackUrl(config, url)).toBe(tagged.replace('{sid}', ACCOUNT_SID));
