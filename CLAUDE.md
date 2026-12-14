@@ -127,7 +127,7 @@ docs/                    # TypeDoc output (gitignored, published to gh-pages by 
 }
 ```
 
-It also takes `voiceChannel`, `messagingChannels` (both registered on TAC for you) and `fastify` / `fastifyInstance`. The voice WebSocket and `<Connect action>` paths come from `TACConfig`, not `webhookPaths`.
+It also takes `voiceChannel`, `messagingChannels` (both registered on TAC for you, so they must be built for that TAC: one built for another TAC throws) and `fastify` / `fastifyInstance`. The voice WebSocket and `<Connect action>` paths come from `TACConfig`, not `webhookPaths`.
 
 ### Multi-Tenant Mode
 
@@ -139,7 +139,7 @@ It also takes `voiceChannel`, `messagingChannels` (both registered on TAC for yo
 - **Activity tracking**: the server marks a TAC busy for each request and each open voice WebSocket (`tac.trackActivity()`); the cache never evicts a busy TAC.
 - **Logs**: after resolving the Account SID, the server sets `request.log = request.log.child({ accountSid })` and route handlers log through `request.log`, so their records carry the tenant (single-tenant `request.log` stays untagged). On a TAC's first request the server also calls `tac.tagLogsWithAccountSid()`: `TAC.logger` is wrapped with `withLogTags` over a per-TAC tag map read at log time, so a TAC from a custom `getTAC` and every child made from its logger (clients, channels, providers) carry `accountSid` from then on; keys the logger is already bound to (a cache-built TAC's `child({ accountSid })`) aren't repeated. The cache-wide all-busy warning carries no tenant and is logged once per stretch over the cap. Rejection logs carry `path` (no query). Event messages and fields match the Python SDK.
 - **Analytics** is one client per process: the cache never shuts a TAC down, and the server flushes once on shutdown, as does `cache.shutdown()`.
-- **Media Streams is not supported** in multi-tenant mode: `<Stream url>` rejects query strings, so its URL is never tagged. URLs the app overrides are not tagged either.
+- **Media Streams is not supported** in multi-tenant mode: `<Stream url>` rejects query strings, so its URL is never tagged. URLs the app overrides are not tagged either: a ConversationRelay WebSocket URL the app supplies (its own TwiML, or a `websocketUrl` override in TAC's TwiML options or customizer) must carry `?accountSid=AC...`, or the upgrade is refused. The `<Connect action>` URL needs no tag: `AccountSid` is in the body. Tagging (`tagCallbackUrl` in `lib/config.ts`) changes only the query: it replaces the first `accountSid` in place (dropping any others; names compared percent-decoded) or appends one, and leaves scheme, host, port, path, fragment and every other parameter exactly as written.
 
 **See full example**: `getting_started/examples/multi-tenant/`
 
@@ -202,7 +202,7 @@ CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, type
 2. **Voice TwiML options live on `VoiceChannel`** - TACServer rejects `conversationRelayConfig`.
 3. **Messaging sessions last one turn** - don't keep cross-turn state in `session.metadata`; key it by `conversationId` yourself.
 4. **`"once"` memory is voice-only** - on messaging channels it warns and runs as `"always"`.
-5. **Multi-tenant `getTAC` must return a fully set-up TAC** - channels registered and fast on repeat calls; `createTACInstanceCache()` does both. The server tags callback URLs itself.
+5. **Multi-tenant `getTAC` must return a fully set-up TAC** - channels registered and fast on repeat calls; `createTACInstanceCache()` does both. `createTACInstanceCache()` tags each TAC's callback URLs from the start. A TAC from your own `getTAC` is tagged from its first request, so URLs it builds before that, such as a cold outbound call, carry no `accountSid`.
 6. **Keep the Python SDK in sync** - a public behavior change here needs a matching change there.
 
 ## Related Documentation

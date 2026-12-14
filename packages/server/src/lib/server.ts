@@ -137,6 +137,11 @@ export interface MultiTenantTACServerConfig extends Omit<
    * exists: call `verify` before building one, as `createTACInstanceCache`
    * does, so a forged request builds nothing. Return `undefined` when it fails.
    *
+   * `createTACInstanceCache()` tags each TAC's callback URLs with `accountSid`
+   * from the start. The server tags a TAC from your own `getTAC` from its first
+   * request, so URLs it builds before that, such as a cold outbound call, carry
+   * no `accountSid`.
+   *
    * A throw answers the request with 503.
    */
   getTAC: GetTAC;
@@ -360,7 +365,11 @@ export class TACServer {
 
       // Register explicitly passed channels so their messages reach onMessageReady
       // and tac.shutdown() stops them. Channels resolved from tac.getChannel() are
-      // already registered, which makes this a no-op for them.
+      // already registered, which makes this a no-op for them. Every channel is
+      // checked first so a failed construction leaves tac's channels untouched.
+      if (webhookChannels.some(channel => !channel.isBuiltFor(tac))) {
+        throw new Error('Channel was built for another TAC instance');
+      }
       for (const channel of webhookChannels) {
         tac.registerChannel(channel);
       }

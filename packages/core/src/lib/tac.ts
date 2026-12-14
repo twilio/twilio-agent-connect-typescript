@@ -215,8 +215,13 @@ export class TAC {
    * Only one channel per type is registered: registering a different instance
    * of the same type shuts down and replaces the existing one. Registering the
    * same instance again is a no-op.
+   *
+   * @throws Error if the channel was built for another TAC.
    */
   public registerChannel(channel: BaseChannel): void {
+    if (!channel.isBuiltFor(this)) {
+      throw new Error('Channel was built for another TAC instance');
+    }
     const existingChannel = this.channels.get(channel.channelType);
     if (existingChannel === channel) {
       // Re-running the setup would overwrite callbacks set since the first
