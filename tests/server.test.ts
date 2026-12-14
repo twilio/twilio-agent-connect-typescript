@@ -775,6 +775,18 @@ describe('TACServer registers channels passed to it', () => {
     });
   });
 
+  it('rejects single-tenant channels built for another TAC', async () => {
+    const other = await createTestTAC(new TACConfig(getTestConfig()));
+
+    expect(() => new TACServer(tac, { voiceChannel: new VoiceChannel(other) })).toThrow(
+      'Channel was built for another TAC instance'
+    );
+    expect(() => new TACServer(tac, { messagingChannels: [new SMSChannel(other)] })).toThrow(
+      'Channel was built for another TAC instance'
+    );
+    other.shutdown();
+  });
+
   it('does not shut down a channel that was also registered with tac.registerChannel()', async () => {
     const smsChannel = new SMSChannel(tac);
     const voiceChannel = new VoiceChannel(tac);

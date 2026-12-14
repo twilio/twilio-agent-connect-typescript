@@ -137,6 +137,11 @@ export interface MultiTenantTACServerConfig extends Omit<
    * exists: call `verify` before building one, as `createTACInstanceCache`
    * does, so a forged request builds nothing. Return `undefined` when it fails.
    *
+   * `createTACInstanceCache()` tags each TAC's callback URLs with `accountSid`
+   * from the start. The server tags a TAC from your own `getTAC` from its first
+   * request, so URLs it builds before that, such as a cold outbound call, carry
+   * no `accountSid`.
+   *
    * A throw answers the request with 503.
    */
   getTAC: GetTAC;

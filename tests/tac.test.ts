@@ -174,6 +174,16 @@ describe('TAC Core', () => {
       expect(shutdownSpy).toHaveBeenCalledOnce();
       expect(tac.getChannel('sms')).toBe(second);
     });
+
+    it('rejects a channel built for another TAC', async () => {
+      const tac = await createTestTAC(getTestConfig());
+      const other = await createTestTAC(getTestConfig());
+
+      expect(() => tac.registerChannel(new SMSChannel(other))).toThrow(
+        'Channel was built for another TAC instance'
+      );
+      expect(tac.getChannel('sms')).toBeUndefined();
+    });
   });
 
   describe('lifecycle', () => {

@@ -174,6 +174,15 @@ export abstract class BaseChannel {
   }
 
   /**
+   * Whether this channel was built for `tac`.
+   *
+   * @internal
+   */
+  public isBuiltFor(tac: TAC): boolean {
+    return this.tac === tac;
+  }
+
+  /**
    * This channel's type as Conversation Orchestrator writes it on participant
    * addresses (`SMS`, `WHATSAPP`, `VOICE`, …).
    *

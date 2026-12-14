@@ -387,8 +387,12 @@ export class TACConfig {
 }
 
 /**
- * Add `accountSid` to a callback URL TAC built, when the TAC is served by a
- * multi-tenant server; otherwise return it unchanged.
+ * `url` with `accountSid` set when the TAC is served by a multi-tenant server;
+ * otherwise `url` unchanged.
+ *
+ * Only the query changes: the first `accountSid` parameter is replaced in
+ * place and any others are dropped, else `accountSid` is appended. Everything
+ * else stays exactly as written.
  *
  * @internal
  */
@@ -399,9 +403,27 @@ export function tagCallbackUrl(
   if (!config.accountSidInCallbackUrls) {
     return url;
   }
-  const tagged = new URL(url);
-  tagged.searchParams.set('accountSid', config.accountSid);
-  return tagged.toString();
+  const hashAt = url.indexOf('#');
+  const beforeFragment = hashAt === -1 ? url : url.slice(0, hashAt);
+  const fragment = hashAt === -1 ? '' : url.slice(hashAt);
+  const queryAt = beforeFragment.indexOf('?');
+  const base = queryAt === -1 ? beforeFragment : beforeFragment.slice(0, queryAt);
+  const query = queryAt === -1 ? '' : beforeFragment.slice(queryAt + 1);
+  const tag = `accountSid=${config.accountSid}`;
+  const segments: string[] = [];
+  let tagged = false;
+  for (const segment of query ? query.split('&') : []) {
+    if (segment.split('=', 1)[0] !== 'accountSid') {
+      segments.push(segment);
+    } else if (!tagged) {
+      segments.push(tag);
+      tagged = true;
+    }
+  }
+  if (!tagged) {
+    segments.push(tag);
+  }
+  return `${base}?${segments.join('&')}${fragment}`;
 }
 
 /**
