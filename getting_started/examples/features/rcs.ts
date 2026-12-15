@@ -2,11 +2,17 @@
  * Feature: RCS Channel
  *
  * Demonstrates the RCS (Rich Communication Services) channel with TAC memory
- * injection, using the OpenAI Agents SDK.
+ * injection, using the OpenAI Agents SDK. Memory is retrieved for every
+ * inbound message (`memoryMode: 'always'`).
  *
- * Requires `TWILIO_RCS_SENDER_ID` (or `TWILIO_RCS_SENDER_IDS`) in addition to
- * the usual TAC env vars —
- * see `.env.example`.
+ * Requires `OPENAI_API_KEY` and `TWILIO_RCS_SENDER_ID` (or
+ * `TWILIO_RCS_SENDER_IDS`) in addition to the usual TAC env vars — see
+ * `.env.example`.
+ *
+ * Usage (from the repository root):
+ *   npm run example -- getting_started/examples/features/rcs.ts
+ *
+ * Then send messages to your Twilio RCS agent from your phone.
  */
 
 import { config } from 'dotenv';
@@ -24,11 +30,12 @@ import {
   MemoryPromptBuilder,
 } from 'twilio-agent-connect';
 
-config({ path: '../../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
-const rcsChannel = new RCSChannel(tac);
+// RCS Sender ID(s) come from TWILIO_RCS_SENDER_ID or TWILIO_RCS_SENDER_IDS.
+const rcsChannel = new RCSChannel(tac, { memoryMode: 'always' });
 
 const SYSTEM_INSTRUCTIONS =
   'You are a customer service agent speaking with a user over RCS. ' +
@@ -71,12 +78,4 @@ tac.onMessageReady(handleMessageReady);
 
 const server = new TACServer(tac, { messagingChannels: [rcsChannel] });
 
-server
-  .start()
-  .then(() => {
-    console.log('Server started successfully');
-  })
-  .catch(error => {
-    console.error('Failed to start server:', error);
-    process.exit(1);
-  });
+await server.start();

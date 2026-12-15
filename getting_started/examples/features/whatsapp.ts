@@ -1,14 +1,16 @@
 /**
- * Example: WhatsApp Channel with OpenAI Integration
+ * Feature: WhatsApp Channel
  *
- * Demonstrates WhatsApp text messaging with TAC memory injection.
- * This example sends and receives text messages only.
+ * Demonstrates WhatsApp text messaging with TAC memory injection, using the
+ * OpenAI Agents SDK. Memory is retrieved for every inbound message
+ * (`memoryMode: 'always'`).
  *
- * Requires OPENAI_API_KEY and TWILIO_WHATSAPP_NUMBER (or TWILIO_WHATSAPP_NUMBERS) in addition
- * to standard TAC env vars.
+ * Requires `OPENAI_API_KEY` and `TWILIO_WHATSAPP_NUMBER` (or
+ * `TWILIO_WHATSAPP_NUMBERS`) in addition to the usual TAC env vars — see
+ * `.env.example`.
  *
- * Usage:
- *   npm run dev
+ * Usage (from the repository root):
+ *   npm run example -- getting_started/examples/features/whatsapp.ts
  *
  * Then send messages to your Twilio WhatsApp number from your phone.
  */
@@ -28,13 +30,12 @@ import {
   MemoryPromptBuilder,
 } from 'twilio-agent-connect';
 
-// Load environment variables from parent directory
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 setTracingDisabled(true);
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
 
-const whatsappChannel = new WhatsAppChannel(tac);
+const whatsappChannel = new WhatsAppChannel(tac, { memoryMode: 'always' });
 
 const conversationHistory: Record<string, AgentInputItem[]> = {};
 
@@ -69,26 +70,11 @@ async function handleMessageReady(params: {
   const result = await run(agent, agentInput);
 
   conversationHistory[convId] = result.history;
-
-  console.log(`[${convId}] Customer: ${message}`);
-  console.log(`[${convId}] Agent: ${result.finalOutput ?? ''}`);
-
   return result.finalOutput;
 }
 
-// Register message handler
 tac.onMessageReady(handleMessageReady);
 
-// Create and start server (auto-discovers WhatsApp channel)
 const server = new TACServer(tac, { messagingChannels: [whatsappChannel] });
 
-server
-  .start()
-  .then(() => {
-    console.log('WhatsApp server started successfully');
-    console.log('Send a WhatsApp message to your configured number to test');
-  })
-  .catch(error => {
-    console.error('Failed to start server:', error);
-    process.exit(1);
-  });
+await server.start();

@@ -22,13 +22,16 @@
  *
  * Required env vars: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_API_KEY,
  * TWILIO_API_SECRET, TWILIO_PHONE_NUMBER, TWILIO_VOICE_PUBLIC_DOMAIN
+ *
+ * Usage (from the repository root):
+ *   npm run example -- getting_started/examples/features/voice-twiml-customization.ts
  */
 
 import { config } from 'dotenv';
 import { TAC, TACConfig, VoiceChannel, TACServer } from 'twilio-agent-connect';
 import type { TwiMLRequest, VoiceTwiMLOptionsConversationRelay } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
 
