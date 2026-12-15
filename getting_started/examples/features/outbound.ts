@@ -174,7 +174,6 @@ async function handleMessageReady(params: {
   channel: ChannelType;
 }): Promise<string | undefined> {
   const convId = params.conversationId as string;
-  console.log(`[${convId}] Customer: ${params.message}`);
 
   const instructions = MemoryPromptBuilder.compose(
     SYSTEM_INSTRUCTIONS,
@@ -194,7 +193,6 @@ async function handleMessageReady(params: {
   const result = await run(agent, agentInput);
 
   conversationHistory[convId] = result.history;
-  console.log(`[${convId}] Agent: ${result.finalOutput ?? ''}`);
 
   return result.finalOutput;
 }
