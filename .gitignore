@@ -28,4 +28,4 @@ getting_started/examples/*/dist/
 !.claude/skills/e2e/
 
 # Multi-tenant example credentials
-getting_started/examples/multi-tenant/tenants.json
+getting_started/examples/features/multi-tenant/tenants.json

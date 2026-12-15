@@ -15,9 +15,17 @@
  *    TAC. Unknown accounts get the same 403 as a bad signature.
  * 3. Channels and callbacks are set up per account in `configureTACInstance`.
  *
- * Tenants come from `tenants.json` (copy `tenants.example.json`), or the file
- * named by `TENANTS_FILE`. In production, look them up in your database or
- * secrets store instead.
+ * Tenants are read from `tenants.json` next to this file (or the file named by
+ * `TENANTS_FILE`). Copy `tenants.example.json` and fill in each account. In
+ * production, look tenants up in your database or secrets store instead.
+ *
+ * Env vars:
+ * - TWILIO_VOICE_PUBLIC_DOMAIN (ngrok or similar), shared by every tenant; voice
+ *   is served only when it is set
+ * - TENANTS_FILE (optional)
+ *
+ * Usage (from the repository root):
+ *   npm run example -- getting_started/examples/features/multi-tenant/app.ts
  */
 
 import { readFileSync } from 'node:fs';
@@ -31,17 +39,17 @@ import {
   type TACConfigInput,
 } from 'twilio-agent-connect';
 
-loadEnv({ path: '../.env' });
+loadEnv({ path: new URL('../../.env', import.meta.url) });
 
 // Each tenant's `config` is validated by the cache when its TAC is built.
 const TenantSchema = z.object({
   name: z.string(),
   greeting: z.string(),
-  config: z.looseObject({ conversationConfigurationId: z.string().optional() }),
+  config: z.record(z.string(), z.unknown()),
 });
 type Tenant = z.infer<typeof TenantSchema>;
 
-const tenantsFile = process.env.TENANTS_FILE ?? './tenants.json';
+const tenantsFile = process.env.TENANTS_FILE ?? new URL('tenants.json', import.meta.url);
 const tenants = z
   .record(z.string(), TenantSchema)
   .parse(JSON.parse(readFileSync(tenantsFile, 'utf8')));
@@ -65,7 +73,7 @@ const tacs = createTACInstanceCache<Tenant>({
       );
     }
     // SMS arrives through Conversation Orchestrator, so it needs a conversation configuration.
-    if (tenant.config.conversationConfigurationId) {
+    if (tac.isOrchestratorEnabled()) {
       tac.registerChannel(new SMSChannel(tac));
     }
 
@@ -87,7 +95,4 @@ const server = new TACServer({ getTAC: tacs.getTAC });
 // Runs when the server closes. On a shutdown signal, that is after open calls have drained.
 server.fastify.addHook('onClose', () => tacs.shutdown());
 
-server.start().catch(error => {
-  console.error('Failed to start server:', error);
-  process.exit(1);
-});
+await server.start();

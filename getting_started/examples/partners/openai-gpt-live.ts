@@ -34,14 +34,11 @@
  * - TWILIO_VOICE_PUBLIC_DOMAIN (your ngrok domain or similar)
  * - OPENAI_API_KEY
  *
- * Setup:
- *     npm install
- *
- * Usage:
- *     npm run dev                          # inbound only
+ * Usage (from the repository root):
+ *     npm run example -- getting_started/examples/partners/openai-gpt-live.ts  # inbound only
  *     # also place an outbound call — make sure you have permission to call
  *     # this number; unsolicited calls risk the number being flagged as spam
- *     npm run dev -- --to +16505551234
+ *     npm run example -- getting_started/examples/partners/openai-gpt-live.ts --to +16505551234
  */
 
 import { parseArgs } from 'node:util';
@@ -57,7 +54,7 @@ import {
   defineTool,
 } from 'twilio-agent-connect';
 
-config({ path: '../.env' });
+config({ path: new URL('../.env', import.meta.url) });
 
 const { values: args } = parseArgs({
   options: {
@@ -137,7 +134,7 @@ const voiceChannel = new VoiceChannel(
 // asks for when you report a bad call.
 tac.onConversationEnded(async ({ session }) => {
   const transcript = (session.metadata.transcript ?? []) as { role: string; text: string }[];
-  const sessionId = session.metadata[GPT_LIVE_SESSION_ID_METADATA_KEY];
+  const sessionId = session.metadata[GPT_LIVE_SESSION_ID_METADATA_KEY] as string | undefined;
   console.log(`Call ${session.conversationId} ended (GPT-Live session ${sessionId}). Transcript:`);
   for (const turn of transcript) {
     console.log(`  ${turn.role}: ${turn.text}`);

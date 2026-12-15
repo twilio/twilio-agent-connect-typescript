@@ -28,21 +28,19 @@ From the repository root:
 
 ```bash
 npm install
-npm run build
-cd getting_started/examples/multi-tenant
-npm install
 ```
 
 ### 2. Configure Tenants
 
 ```bash
-cp tenants.example.json tenants.json
+cp getting_started/examples/features/multi-tenant/tenants.example.json \
+   getting_started/examples/features/multi-tenant/tenants.json
 # Edit tenants.json with each account's credentials
 ```
 
 `tenants.json` is gitignored. Each key is an Account SID; `config` is a `TACConfig` without `accountSid`. Leave out `conversationConfigurationId` for a voice-only tenant. To read tenants from another file, set `TENANTS_FILE` to its path. In production, look tenants up in your database or secrets store instead.
 
-Set the shared public domain in `../.env`:
+Set the shared public domain in `getting_started/examples/.env`:
 
 ```bash
 TWILIO_VOICE_PUBLIC_DOMAIN=your-domain.ngrok.app
@@ -50,8 +48,10 @@ TWILIO_VOICE_PUBLIC_DOMAIN=your-domain.ngrok.app
 
 ### 3. Run
 
+From the repository root:
+
 ```bash
-npm run dev
+npm run example -- getting_started/examples/features/multi-tenant/app.ts
 ```
 
 ### 4. Point Each Account at the Server

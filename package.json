@@ -33,9 +33,9 @@
     "setup": "tsx getting_started/twilio-setup/src/index.ts | pino-pretty",
     "example": "tsx --tsconfig getting_started/examples/tsconfig.json",
     "example:getting-started": "tsx watch --tsconfig getting_started/examples/tsconfig.json getting_started/examples/partners/openai-chat-completions.ts | pino-pretty",
-    "example:chat": "cd getting_started/examples/chat && npm install && npm run dev",
+    "example:chat": "tsx watch --tsconfig getting_started/examples/tsconfig.json getting_started/examples/features/chat/app.ts | pino-pretty",
     "example:overview": "tsx watch --tsconfig getting_started/examples/tsconfig.json getting_started/examples/overview.ts | pino-pretty",
-    "example:multi-tenant": "cd getting_started/examples/multi-tenant && npm install && npm run dev"
+    "example:multi-tenant": "tsx watch --tsconfig getting_started/examples/tsconfig.json getting_started/examples/features/multi-tenant/app.ts | pino-pretty"
   },
   "keywords": [
     "twilio",
@@ -52,6 +52,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
+    "@fastify/static": "^10.1.12",
     "@openai/agents": "^0.23.2",
     "@shipgirl/typedoc-plugin-versions": "^0.3.2",
     "@types/node": "^22.0.0",

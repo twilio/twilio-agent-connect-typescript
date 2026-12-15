@@ -35,7 +35,7 @@ npm run example -- getting_started/examples/<features|partners>/<file>.ts  # Run
 
 ESLint covers `packages/*/src`, `src`, `getting_started/twilio-setup/src`, `getting_started/examples/{overview.ts,features,partners}`, `e2e/` and `.claude/skills/e2e/`; Prettier covers those plus all of `getting_started/`; neither runs on `tests/`. The root `tsconfig.json` excludes `getting_started/`.
 
-Examples are moving to the Python SDK's layout. `getting_started/examples/overview.ts` and those in `features/` and `partners/` are single files with no `package.json`: their dependencies are root `devDependencies`, and `getting_started/examples/tsconfig.json` maps `twilio-agent-connect` to `src/index.ts`, so `npm run example -- <path>` (`tsx --tsconfig getting_started/examples/tsconfig.json`) runs them against the SDK source with no build. The mapping lives there, not in the root `tsconfig.json`, because the other examples' tsconfigs extend the root one and would then type-check the SDK source against their own `rootDir`. The other examples are still self-contained npm projects that install the built SDK via `file:../../..`.
+Examples follow the Python SDK's layout: `getting_started/examples/overview.ts` plus `features/` and `partners/`, with no `package.json` of their own (`features/chat/` and `features/multi-tenant/` are folders, for their web page and tenants file). Their dependencies are root `devDependencies`, and `getting_started/examples/tsconfig.json` maps `twilio-agent-connect` to `src/index.ts`, so `npm run example -- <path>` (`tsx --tsconfig getting_started/examples/tsconfig.json`) runs them against the SDK source with no build.
 
 ## Package Structure
 
@@ -58,7 +58,7 @@ packages/
 src/index.ts             # Root re-export of all three packages (the single build entry)
 tests/                   # Flat Vitest suite (*.test.ts) plus tests/helpers/ (tac, voice-invariants)
 e2e/                     # Live end-to-end suite (*.e2e.ts, own vitest.config.ts): runs examples against real Twilio
-getting_started/         # Examples (examples/overview.ts, examples/features/*, examples/partners/*, plus self-contained examples/*) and the twilio-setup/ wizard
+getting_started/         # Examples (examples/overview.ts, examples/features/*, examples/partners/*) and the twilio-setup/ wizard
 docs/                    # TypeDoc output (gitignored, published to gh-pages by CI)
 ```
 
@@ -143,7 +143,7 @@ It also takes `voiceChannel`, `messagingChannels` (both registered on TAC for yo
 - **Analytics** is one client per process: the cache never shuts a TAC down, and the server flushes once on shutdown, as does `cache.shutdown()`.
 - **Media Streams is not supported** in multi-tenant mode: `<Stream url>` rejects query strings, so its URL is never tagged. URLs the app overrides are not tagged either: a ConversationRelay WebSocket URL the app supplies (its own TwiML, or a `websocketUrl` override in TAC's TwiML options or customizer) must carry `?accountSid=AC...`, or the upgrade is refused. The `<Connect action>` URL needs no tag: `AccountSid` is in the body. Tagging (`tagCallbackUrl` in `lib/config.ts`) changes only the query: it replaces the first `accountSid` in place (dropping any others; names compared percent-decoded) or appends one, and leaves scheme, host, port, path, fragment and every other parameter exactly as written.
 
-**See full example**: `getting_started/examples/multi-tenant/`
+**See full example**: `getting_started/examples/features/multi-tenant/`
 
 ### Customizing Voice TwiML
 
@@ -185,7 +185,7 @@ Tests live in `tests/` and use Vitest (globals, node environment). `tests/setup.
 
 `e2e/` is a separate, live suite mirroring the Python SDK's: `npm run e2e` (or the `/e2e` skill, `.claude/skills/e2e/`) starts an example from `getting_started/examples` unchanged on port 8000 and texts and calls it from a customer number in `e2e/.env`, through a tunnel the user runs. It costs a few cents a run and is not part of `npm test` or CI. Only examples that answer without an LLM are covered (`overview.ts`, SMS and voice).
 
-CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, typecheck, tests on Node 22.13 and 24, lint and typecheck of the `chat` example, and a package build that smoke-imports `dist/`.
+CI (`.github/workflows/ci.yml`) runs lockfile hygiene, lint + format check, typecheck, tests on Node 22.13 and 24, and a package build that smoke-imports `dist/`.
 
 ## Documentation
 
