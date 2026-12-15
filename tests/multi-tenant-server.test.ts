@@ -180,21 +180,6 @@ describe('TACServer multi-tenant mode', () => {
       ).not.toThrow();
     });
 
-    it.each(['voiceWebsocketPath', 'voiceActionPath', 'voiceCallEventPath'])(
-      'rejects an empty voice path (%s)',
-      option => {
-        expect(() => new TACServer({ getTAC, [option]: '' })).toThrow(/must start with '\/'/);
-      }
-    );
-
-    it.each(
-      ['voiceWebsocketPath', 'voiceActionPath', 'voiceCallEventPath'].flatMap(option =>
-        [' /ws', '/ws '].map(path => [option, path] as const)
-      )
-    )('rejects a voice path with surrounding whitespace (%s %j)', (option, path) => {
-      expect(() => new TACServer({ getTAC, [option]: path })).toThrow(/no surrounding whitespace/);
-    });
-
     it('checks call-event path collisions against its own voice paths', () => {
       expect(
         () =>
@@ -372,6 +357,35 @@ describe('TACServer multi-tenant mode', () => {
       const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
       expect(res.status).toBe(500);
       bare.shutdown();
+    });
+
+    it.each(
+      ['voiceWebsocketPath', 'voiceActionPath', 'voiceCallEventPath'].flatMap(option =>
+        ['', '   '].map(path => [option, path] as const)
+      )
+    )('uses the default for an empty voice path (%s %j)', async (option, path) => {
+      tenants.set(A, await voiceTenant(A));
+      await start({ [option]: path });
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(200);
+    });
+
+    it.each(
+      (
+        [
+          ['voiceWebsocketPath', '/custom-ws'],
+          ['voiceActionPath', '/custom-action'],
+          ['voiceCallEventPath', '/custom-events'],
+        ] as const
+      ).flatMap(([option, path]) =>
+        [` ${path}`, `${path} `].map(padded => [option, path, padded] as const)
+      )
+    )('trims a voice path like TACConfig does (%s %j)', async (option, path, padded) => {
+      tenants.set(A, await voiceTenant(A, { [option]: padded }));
+      await start({ [option]: padded });
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(200);
+      expect(tenants.get(A)!.tac.getConfig()[option]).toBe(path);
     });
 
     it("returns 500 when the tenant TAC's voice paths differ from the server's", async () => {

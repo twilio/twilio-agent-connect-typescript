@@ -19,6 +19,7 @@ import {
   errorLogFields,
   shutdownAnalytics,
   TACBuildBackoffError,
+  trimVoicePath,
 } from '@twilio/tac-core';
 import type { CallEventKind } from '@twilio/tac-core';
 import { TAC, VoiceChannel, MessagingChannel, createLogger } from '@twilio/tac-core';
@@ -149,8 +150,8 @@ export interface MultiTenantTACServerConfig extends Omit<
 
   /**
    * Voice route paths. Each tenant's `TACConfig` must use the same values
-   * (requests for a tenant whose paths differ get a 500). Defaults match
-   * `TACConfig`'s.
+   * (requests for a tenant whose paths differ get a 500). Read like
+   * `TACConfig`'s: trimmed, and empty or unset means `TACConfig`'s default.
    */
   voiceWebsocketPath?: string;
   /** See {@link voiceWebsocketPath}. */
@@ -327,12 +328,11 @@ export class TACServer {
       }
       this.voicePaths = { ...DEFAULT_VOICE_PATHS };
       for (const field of VOICE_PATH_KEYS) {
-        const value: unknown = multi[field];
+        const value = trimVoicePath(multi[field]);
         if (value == null) continue;
-        if (typeof value !== 'string' || !value.startsWith('/') || value !== value.trim()) {
+        if (typeof value !== 'string' || !value.startsWith('/')) {
           throw new Error(
-            `TACServer: ${field} must start with '/' and have no surrounding whitespace, ` +
-              `got ${JSON.stringify(value)}.`
+            `TACServer: ${field} must start with '/', got ${JSON.stringify(multi[field])}.`
           );
         }
         this.voicePaths[field] = value;
