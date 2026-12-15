@@ -29,3 +29,5 @@ getting_started/examples/*/dist/
 
 # Multi-tenant example credentials
 getting_started/examples/features/multi-tenant/tenants.json
+# Its location before the move to features/, still ignored so an existing copy isn't committed
+getting_started/examples/multi-tenant/tenants.json

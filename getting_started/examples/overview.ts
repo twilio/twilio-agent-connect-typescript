@@ -80,7 +80,9 @@ tac.onMessageReady(({ conversationId, message, memory, session }) => {
     // Returning a string sends it to the user on the channel the message came in on
     return llmResponse;
   } catch (error) {
-    console.error(`Error processing message for conversation ${conversationId}:`, error);
+    // Log only the message: a raw error can carry the request it failed on, message text included.
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`Error processing message for conversation ${conversationId}: ${reason}`);
     return 'Sorry, I encountered an error processing your message.';
   }
 });

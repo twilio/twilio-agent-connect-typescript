@@ -101,7 +101,9 @@ async function handleMessageReady({
       await chatChannel.sendResponse(session, reply);
     }
   } catch (error) {
-    console.error(`Error processing message for conversation ${convId}:`, error);
+    // Log only the message: a failed send wraps the HTTP error, request body included, as `cause`.
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`Error processing message for conversation ${convId}: ${reason}`);
   }
 }
 
