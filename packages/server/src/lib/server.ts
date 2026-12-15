@@ -793,6 +793,20 @@ export class TACServer {
   private async checkWebSocket(
     request: FastifyRequest
   ): Promise<{ tac: TAC; voiceChannel: VoiceChannel } | 403 | 500 | 503> {
+    try {
+      return await this.findSocketTarget(request);
+    } catch (err) {
+      const query = request.query as Record<string, unknown> | undefined;
+      const sid = this.single ? undefined : query?.accountSid;
+      const accountSid = typeof sid === 'string' && ACCOUNT_SID_PATTERN.test(sid) ? sid : undefined;
+      this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'WebSocket connection failed');
+      return 500;
+    }
+  }
+
+  private async findSocketTarget(
+    request: FastifyRequest
+  ): Promise<{ tac: TAC; voiceChannel: VoiceChannel } | 403 | 503> {
     const host = this.getForwardedHost(request);
     if (!host) {
       this.fastify.log.warn('WebSocket connection rejected: missing host header');
@@ -830,39 +844,34 @@ export class TACServer {
       return 403;
     }
 
-    try {
-      const verify = memoized(authToken =>
-        this.isValidWebSocketSignature(request, host, authToken, true)
-      );
-      const tac = await this.lookUpTenant(accountSid, verify);
-      if (tac === 'unavailable' || tac === 'wrong-account') return 503;
-      if (!tac && !verify.rejected) {
-        this.fastify.log.warn({ accountSid }, 'WebSocket connection rejected: unknown account');
-        return 403;
-      }
-      if (!tac || !verify(tac.getConfig().authToken)) {
-        this.fastify.log.warn(
-          { accountSid, hasSignature: true },
-          'WebSocket connection rejected: invalid Twilio signature'
-        );
-        return 403;
-      }
-      const voiceChannel = tac.getChannel<VoiceChannel>('voice');
-      const mismatch = this.mismatchedVoicePath(tac);
-      if (!voiceChannel || mismatch) {
-        this.fastify.log.error(
-          { accountSid, field: mismatch },
-          'WebSocket for a tenant whose voice channel is missing or misconfigured'
-        );
-        return 503;
-      }
-      tac.enableAccountSidInCallbackUrls();
-      tac.tagLogsWithAccountSid();
-      return { tac, voiceChannel };
-    } catch (err) {
-      this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'WebSocket connection failed');
-      return 500;
+    const verify = memoized(authToken =>
+      this.isValidWebSocketSignature(request, host, authToken, true)
+    );
+    const tac = await this.lookUpTenant(accountSid, verify);
+    if (tac === 'unavailable' || tac === 'wrong-account') return 503;
+    if (!tac && !verify.rejected) {
+      this.fastify.log.warn({ accountSid }, 'WebSocket connection rejected: unknown account');
+      return 403;
     }
+    if (!tac || !verify(tac.getConfig().authToken)) {
+      this.fastify.log.warn(
+        { accountSid, hasSignature: true },
+        'WebSocket connection rejected: invalid Twilio signature'
+      );
+      return 403;
+    }
+    const voiceChannel = tac.getChannel<VoiceChannel>('voice');
+    const mismatch = this.mismatchedVoicePath(tac);
+    if (!voiceChannel || mismatch) {
+      this.fastify.log.error(
+        { accountSid, field: mismatch },
+        'WebSocket for a tenant whose voice channel is missing or misconfigured'
+      );
+      return 503;
+    }
+    tac.enableAccountSidInCallbackUrls();
+    tac.tagLogsWithAccountSid();
+    return { tac, voiceChannel };
   }
 
   /**

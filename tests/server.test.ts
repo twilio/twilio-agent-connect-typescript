@@ -1498,6 +1498,27 @@ describe('TACServer WebSocket signature validation', () => {
     expect(mockValidateRequest).not.toHaveBeenCalled();
   });
 
+  it('should log and refuse with 500 when the signature check throws', async () => {
+    mockValidateRequest.mockImplementation(() => {
+      throw new Error('secret detail');
+    });
+    server = new TACServer(tac, { development: true, port: currentPort });
+    const logError = vi.spyOn(server.fastify.log, 'error');
+    await server.start();
+
+    const ws = new WebSocket(`ws://localhost:${currentPort}/ws`, {
+      headers: { 'x-twilio-signature': 'any' },
+    });
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 500,
+      body: { error: 'Internal server error' },
+    });
+    expect(logError).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      'WebSocket connection failed'
+    );
+  });
+
   it('should reject WebSocket without X-Twilio-Signature', async () => {
     mockValidateRequest.mockReturnValue(false);
 
