@@ -38,13 +38,19 @@ const SYSTEM_INSTRUCTIONS =
 const tac = await TAC.create({ config: TACConfig.fromEnv() });
 const voiceChannel = new VoiceChannel(tac, { memoryMode: 'once' });
 
+// Per call, cleared in onCallEnded.
 const conversationHistory: Record<string, AgentInputItem[]> = {};
+// Where the current turn's reply goes in the history. An interrupt during
+// generation arrives before the reply is added, so onInterrupt writes here
+// rather than searching for the last assistant item.
+const replyIndex: Record<string, number> = {};
 
 tac.onMessageReady(async ({ conversationId, message, memory, session, abortSignal }) => {
   const convId = conversationId as string;
   const history = (conversationHistory[convId] ??= []);
 
   history.push({ type: 'message', role: 'user', content: message });
+  replyIndex[convId] = history.length;
 
   if (abortSignal?.aborted) return;
 
@@ -75,7 +81,8 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, abortSigna
 
     await streamedResult.completed;
 
-    if (!abortSignal?.aborted) {
+    // Skip if an interrupt already recorded what the caller heard of this reply.
+    if (!abortSignal?.aborted && history.length === replyIndex[convId]) {
       history.push({
         type: 'message',
         role: 'assistant',
@@ -91,22 +98,29 @@ tac.onMessageReady(async ({ conversationId, message, memory, session, abortSigna
 });
 
 tac.onInterrupt(({ conversationId, utteranceUntilInterrupt }) => {
-  const history = conversationHistory[conversationId as string];
-  if (!history || utteranceUntilInterrupt === undefined) return;
+  const convId = conversationId as string;
+  const history = conversationHistory[convId];
+  const index = replyIndex[convId];
+  if (!history || index === undefined || utteranceUntilInterrupt === undefined) return;
 
-  for (let i = history.length - 1; i >= 0; i--) {
-    const item = history[i];
-    if (item?.type === 'message' && item.role === 'assistant') {
-      history[i] = {
-        type: 'message',
-        role: 'assistant',
-        status: 'incomplete',
-        content: [{ type: 'output_text', text: utteranceUntilInterrupt }],
-      };
-      history.splice(i + 1);
-      break;
-    }
+  // Keep only what the caller heard of this turn's reply, whether or not the
+  // reply was added yet; earlier turns and the caller's question stay.
+  history.splice(index);
+  if (utteranceUntilInterrupt) {
+    history.push({
+      type: 'message',
+      role: 'assistant',
+      status: 'incomplete',
+      content: [{ type: 'output_text', text: utteranceUntilInterrupt }],
+    });
   }
+});
+
+// Fires at teardown on the instance holding the call, also in orchestrated
+// mode, where tac.onConversationEnded can fire on another replica.
+voiceChannel.onCallEnded(session => {
+  delete conversationHistory[session.conversationId];
+  delete replyIndex[session.conversationId];
 });
 
 const server = new TACServer(tac, { voiceChannel });
