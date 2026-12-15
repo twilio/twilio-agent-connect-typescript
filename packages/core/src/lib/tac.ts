@@ -104,7 +104,7 @@ export class TAC {
   private memoryClient: MemoryClient | null = null;
   private knowledgeClient: KnowledgeClient | null = null;
   private conversationClient: ConversationClient | null = null;
-  private readonly channels: Map<ChannelType, BaseChannel>;
+  private readonly channelsByType: Map<ChannelType, BaseChannel>;
   private cintelProcessor?: OperatorResultProcessor;
 
   private memoryStoreId: string | undefined;
@@ -150,7 +150,7 @@ export class TAC {
 
     this.config = finalConfig;
     this.logger = withLogTags(finalLogger, this.logTags);
-    this.channels = new Map();
+    this.channelsByType = new Map();
   }
 
   public static async create(options: TACOptions = {}): Promise<TAC> {
@@ -222,7 +222,7 @@ export class TAC {
     if (!channel.isBuiltFor(this)) {
       throw new Error('Channel was built for another TAC instance');
     }
-    const existingChannel = this.channels.get(channel.channelType);
+    const existingChannel = this.channelsByType.get(channel.channelType);
     if (existingChannel === channel) {
       // Re-running the setup would overwrite callbacks set since the first
       // registration, and the replace path below would shut this channel down.
@@ -238,7 +238,7 @@ export class TAC {
       existingChannel.shutdown();
     }
 
-    this.channels.set(channel.channelType, channel);
+    this.channelsByType.set(channel.channelType, channel);
 
     // Set up channel event listeners
     this.setupChannelEventListeners(channel);
@@ -398,7 +398,7 @@ export class TAC {
     try {
       // Use the channel type passed from the event handler, not lookup by conversation ID
       // This ensures voice prompts use voice channel even if SMS also has this conversation
-      const channel = this.channels.get(data.channelType);
+      const channel = this.channelsByType.get(data.channelType);
       if (!channel) {
         throw new Error(`No channel found for type ${data.channelType}`);
       }
@@ -647,10 +647,19 @@ export class TAC {
   }
 
   /**
+   * Registered channels, in registration order.
+   *
+   * @internal
+   */
+  public get channels(): readonly BaseChannel[] {
+    return [...this.channelsByType.values()];
+  }
+
+  /**
    * Get registered channel by type
    */
   public getChannel<T extends BaseChannel>(channelType: ChannelType): T | undefined {
-    return this.channels.get(channelType) as T | undefined;
+    return this.channelsByType.get(channelType) as T | undefined;
   }
 
   /**
@@ -942,12 +951,12 @@ export class TAC {
    * Shutdown TAC and cleanup resources
    */
   public shutdown(): void {
-    for (const channel of this.channels.values()) {
+    for (const channel of this.channelsByType.values()) {
       this.logger.debug({ channel: channel.channelType }, 'Shutting down channel');
       channel.shutdown();
     }
 
-    this.channels.clear();
+    this.channelsByType.clear();
     shutdownAnalytics().catch(() => {});
     this.logger.info('TAC shutdown complete');
   }

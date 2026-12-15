@@ -36,18 +36,31 @@ export const TwilioMemoryConfigSchema = z.object({
 export type TwilioMemoryConfig = z.infer<typeof TwilioMemoryConfigSchema>;
 
 /**
- * Schema for a voice route path (e.g. voiceWebsocketPath). Trims whitespace,
- * maps an empty string to undefined so the `.default` applies, and requires a
- * leading '/' so path concatenation onto the domain can't produce a malformed
- * URL (e.g. `wss://example.comws`). The return type is spelled out (not
- * `z.ZodType<string>`) so the field stays optional in {@link TACConfigInput}.
+ * Trims a voice route path and maps an empty one to undefined, meaning the
+ * default. `TACConfig` and a multi-tenant `TACServer` both read paths through
+ * this: a tenant whose paths differ from its server's gets a 500, so the same
+ * input must give the same path on both sides.
+ *
+ * @internal
+ */
+export function trimVoicePath(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? undefined : trimmed;
+}
+
+/**
+ * Schema for a voice route path (e.g. voiceWebsocketPath), read through
+ * {@link trimVoicePath}. Requires a leading '/' so path concatenation onto the
+ * domain can't produce a malformed URL (e.g. `wss://example.comws`). The return
+ * type is spelled out (not `z.ZodType<string>`) so the field stays optional in
+ * {@link TACConfigInput}.
  */
 const voicePathSchema = (defaultPath: string): z.ZodPreprocess<z.ZodDefault<z.ZodString>> =>
-  z.preprocess(v => {
-    if (typeof v !== 'string') return v;
-    const trimmed = v.trim();
-    return trimmed.length === 0 ? undefined : trimmed;
-  }, z.string().startsWith('/', 'Path must start with "/"').default(defaultPath));
+  z.preprocess(
+    trimVoicePath,
+    z.string().startsWith('/', 'Path must start with "/"').default(defaultPath)
+  );
 
 /** Default voice route paths, shared by `TACConfig` and a multi-tenant `TACServer`. */
 export const DEFAULT_VOICE_PATHS = {
@@ -55,18 +68,6 @@ export const DEFAULT_VOICE_PATHS = {
   voiceActionPath: '/conversation-relay-callback',
   voiceCallEventPath: '/twilio/call-events',
 } as const;
-
-/**
- * The voice route paths alone, for a multi-tenant `TACServer`, which registers
- * routes before any tenant's `TACConfig` exists.
- *
- * @internal
- */
-export const VoiceRoutePathsSchema = z.object({
-  voiceWebsocketPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceWebsocketPath),
-  voiceActionPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceActionPath),
-  voiceCallEventPath: voicePathSchema(DEFAULT_VOICE_PATHS.voiceCallEventPath),
-});
 
 /**
  * Schema for a public host (`voicePublicDomain`, `instancePublicDomain`).

@@ -399,6 +399,27 @@ describe('TACServer Webhook Validation', () => {
     expect(mockValidateRequest).not.toHaveBeenCalled();
   });
 
+  it('signs a JSON body with its leading byte-order mark', async () => {
+    mockValidateRequestWithBody.mockReturnValue(true);
+    server = new TACServer(tac, { development: true, port: currentPort });
+    await server.start();
+
+    const jsonBody = '\uFEFF{"key":"value"}';
+    const response = await fetch(`http://localhost:${currentPort}/webhook?bodySHA256=abc123`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Twilio-Signature': 'test-sig' },
+      body: jsonBody,
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockValidateRequestWithBody).toHaveBeenCalledWith(
+      'test_token_123',
+      'test-sig',
+      expect.stringContaining('/webhook?bodySHA256=abc123'),
+      jsonBody
+    );
+  });
+
   it('should reject a JSON body without a bodySHA256 query parameter', async () => {
     mockValidateRequest.mockReturnValue(true);
     mockValidateRequestWithBody.mockReturnValue(true);

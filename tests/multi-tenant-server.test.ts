@@ -106,9 +106,10 @@ describe('TACServer multi-tenant mode', () => {
   async function postJson(
     path: string,
     payload: unknown,
-    signer: string | undefined
+    signer: string | undefined,
+    rawBody?: string
   ): Promise<Response> {
-    const body = JSON.stringify(payload);
+    const body = rawBody ?? JSON.stringify(payload);
     const hash = createHash('sha256').update(body).digest('hex');
     const sep = path.includes('?') ? '&' : '?';
     const signedPath = `${path}${sep}bodySHA256=${hash}`;
@@ -154,7 +155,29 @@ describe('TACServer multi-tenant mode', () => {
     });
 
     it('rejects a getTAC that is not a function', () => {
-      expect(() => new TACServer({ getTAC: 'nope' } as never)).toThrow(/getTAC/);
+      expect(() => new TACServer({ getTAC: 'nope' } as never)).toThrow(
+        new TypeError('getTAC must be a function.')
+      );
+    });
+
+    it('requires exactly one of a TAC and getTAC', () => {
+      const { tac } = tenants.get(A)!;
+      expect(() => new TACServer(tac, { getTAC } as never)).toThrow(/exactly one/);
+      expect(() => new TACServer({} as never)).toThrow(/exactly one/);
+      expect(() => new TACServer(null as never)).toThrow(/exactly one/);
+      expect(() => new TACServer(undefined as never)).toThrow(/exactly one/);
+    });
+
+    it('rejects voice path options in single-tenant mode', () => {
+      const { tac } = tenants.get(A)!;
+      expect(() => new TACServer(tac, { voiceWebsocketPath: '/v' } as never)).toThrow(/TACConfig/);
+    });
+
+    it('accepts voiceChannel and messagingChannels set to undefined', () => {
+      expect(
+        () =>
+          new TACServer({ getTAC, voiceChannel: undefined, messagingChannels: undefined } as never)
+      ).not.toThrow();
     });
 
     it('checks call-event path collisions against its own voice paths', () => {
@@ -211,6 +234,62 @@ describe('TACServer multi-tenant mode', () => {
       const badSig = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B));
       expect(unknown.status).toBe(403);
       expect(await unknown.json()).toEqual(await badSig.json());
+    });
+
+    it('returns the same 403 body for a bad signature, an unknown account and a query/body mismatch', async () => {
+      await start();
+      const responses = [
+        await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(B)),
+        await postForm('/twiml', { AccountSid: UNKNOWN, CallSid: 'CA1' }, token(A)),
+        await postForm(`/twiml?accountSid=${B}`, { AccountSid: A, CallSid: 'CA1' }, token(B)),
+      ];
+      for (const res of responses) {
+        expect(res.status).toBe(403);
+        expect(await res.json()).toEqual({ error: 'Invalid webhook signature' });
+      }
+    });
+
+    it('rejects a host header that is not a valid URL host', async () => {
+      await start();
+      const params = { AccountSid: A, CallSid: 'CA1' };
+      const res = await fetch(`${base}/twiml`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'X-Twilio-Signature': signForm(token(A), `https://localhost:${port}/twiml`, params),
+          'X-Forwarded-Host': 'example.com:99999',
+        },
+        body: new URLSearchParams(params).toString(),
+      });
+      expect(res.status).toBe(403);
+      const ok = await postForm('/twiml', params, token(A));
+      expect(ok.status).toBe(200);
+    });
+
+    it('returns 500 without the error message when TwiML generation throws', async () => {
+      vi.spyOn(tenants.get(A)!.voice, 'handleIncomingCall').mockRejectedValue(
+        new Error('secret detail')
+      );
+      await start();
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(500);
+      const text = await res.text();
+      expect(JSON.parse(text)).toEqual({ error: 'Internal server error' });
+      expect(text).not.toContain('secret detail');
+    });
+
+    it('does not log a rejected token when another token is accepted', async () => {
+      getTAC.mockImplementation(async (accountSid: string, verify: (t: string) => boolean) => {
+        verify('token-wrong');
+        return verify(token(accountSid)) ? tenants.get(accountSid)?.tac : undefined;
+      });
+      const s = await start();
+      const warn = vi.spyOn(s.fastify.log, 'warn');
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(200);
+      expect(warn.mock.calls.map(call => call[1])).not.toContain(
+        'Invalid Twilio webhook signature'
+      );
     });
 
     it('logs an unknown account and a bad signature differently', async () => {
@@ -278,6 +357,35 @@ describe('TACServer multi-tenant mode', () => {
       const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
       expect(res.status).toBe(500);
       bare.shutdown();
+    });
+
+    it.each(
+      ['voiceWebsocketPath', 'voiceActionPath', 'voiceCallEventPath'].flatMap(option =>
+        ['', '   '].map(path => [option, path] as const)
+      )
+    )('uses the default for an empty voice path (%s %j)', async (option, path) => {
+      tenants.set(A, await voiceTenant(A));
+      await start({ [option]: path });
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(200);
+    });
+
+    it.each(
+      (
+        [
+          ['voiceWebsocketPath', '/custom-ws'],
+          ['voiceActionPath', '/custom-action'],
+          ['voiceCallEventPath', '/custom-events'],
+        ] as const
+      ).flatMap(([option, path]) =>
+        [` ${path}`, `${path} `].map(padded => [option, path, padded] as const)
+      )
+    )('trims a voice path like TACConfig does (%s %j)', async (option, path, padded) => {
+      tenants.set(A, await voiceTenant(A, { [option]: padded }));
+      await start({ [option]: padded });
+      const res = await postForm('/twiml', { AccountSid: A, CallSid: 'CA1' }, token(A));
+      expect(res.status).toBe(200);
+      expect(tenants.get(A)!.tac.getConfig()[option]).toBe(path);
     });
 
     it("returns 500 when the tenant TAC's voice paths differ from the server's", async () => {
@@ -448,6 +556,81 @@ describe('TACServer multi-tenant mode', () => {
       expect(bad).not.toHaveProperty('url');
     });
 
+    it('ignores accountId in a form body', async () => {
+      await start();
+      const res = await postForm(
+        '/twilio/call-events/status',
+        { accountId: A, CallSid: 'CA1' },
+        token(A)
+      );
+      expect(res.status).toBe(400);
+      expect(getTAC).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 for a repeated accountSid query param', async () => {
+      await start();
+      const res = await postForm(
+        `/twilio/call-events/status?accountSid=${A}&accountSid=${B}`,
+        { CallSid: 'CA1' },
+        token(B)
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'Missing or invalid Account SID' });
+      expect(getTAC).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 for a repeated AccountSid in a form body', async () => {
+      await start();
+      const res = await fetch(`${base}/twilio/call-events/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `AccountSid=${A}&AccountSid=${B}&CallSid=CA1`,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: 'Missing or invalid Account SID' });
+      expect(getTAC).not.toHaveBeenCalled();
+    });
+
+    it('returns 400 for an Account SID with a trailing newline', async () => {
+      await start();
+      const res = await postForm(
+        `/twilio/call-events/status?accountSid=${A}%0A`,
+        { CallSid: 'CA1' },
+        token(A)
+      );
+      expect(res.status).toBe(400);
+      expect(getTAC).not.toHaveBeenCalled();
+    });
+
+    it('returns 500 and releases the tenant when a callback throws', async () => {
+      const { tac, voice } = tenants.get(A)!;
+      vi.spyOn(voice, 'handleRecordingEvent').mockRejectedValue(new Error('x'));
+      await start();
+      const res = await postForm(
+        `/twilio/call-events/recording?accountSid=${A}`,
+        { CallSid: 'CA1' },
+        token(A)
+      );
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: 'Internal server error' });
+      expect(tac.isIdle()).toBe(true);
+    });
+
+    it('returns 500 for a callback to a tenant with no voice channel', async () => {
+      tenants.set(A, {
+        tac: await TAC.create({ config: tenantConfig(A) }),
+        voice: undefined as never,
+      });
+      await start();
+      const res = await postForm(
+        `/twilio/call-events/status?accountSid=${A}`,
+        { CallSid: 'CA1' },
+        token(A)
+      );
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: 'Voice channel not available' });
+    });
+
     it('serves the ConversationRelay action callback for the tenant', async () => {
       await start();
       const handle = vi.spyOn(tenants.get(A)!.voice, 'handleTwilioProviderCallback');
@@ -530,6 +713,100 @@ describe('TACServer multi-tenant mode', () => {
         token(A)
       );
       expect(res.status).toBe(400);
+    });
+
+    it('ignores AccountSid in a JSON body', async () => {
+      await start();
+      const res = await postJson('/webhook', { AccountSid: A }, token(A));
+      expect(res.status).toBe(400);
+      expect(getTAC).not.toHaveBeenCalled();
+    });
+
+    it('fans out in registration order', async () => {
+      const a = await messagingTenant(A);
+      const voice = new VoiceChannel(a.tac);
+      a.tac.registerChannel(voice);
+      tenants.set(A, { tac: a.tac, voice });
+      const order: string[] = [];
+      vi.spyOn(a.sms, 'processWebhook').mockImplementation(async () => {
+        order.push('sms');
+      });
+      vi.spyOn(voice, 'processWebhook').mockImplementation(async () => {
+        order.push('voice');
+      });
+      await start();
+
+      const res = await postJson('/webhook', { eventType: 'X', data: { accountId: A } }, token(A));
+      await a.tac.whenIdle();
+      expect(res.status).toBe(200);
+      expect(order).toEqual(['sms', 'voice']);
+    });
+
+    it.each([
+      ['malformed JSON', 'not json', 'application/json', 400, { error: 'Invalid JSON body' }],
+      ['empty JSON', '', 'application/json', 400, { error: 'Invalid JSON body' }],
+      [
+        'JSON that is not UTF-8',
+        new Uint8Array([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]),
+        'application/json; charset=utf-8',
+        400,
+        { error: 'Invalid JSON body' },
+      ],
+      ['NaN', '{"a": NaN}', 'application/json', 400, { error: 'Invalid JSON body' }],
+      ['-Infinity', '{"a": -Infinity}', 'application/json', 400, { error: 'Invalid JSON body' }],
+      [
+        'a JSON body that is not an object',
+        '[]',
+        'application/json',
+        400,
+        { error: 'Webhook payload must be a JSON object' },
+      ],
+      ['text/plain', 'hello', 'text/plain', 415, { error: 'Unsupported Content-Type' }],
+      ['application/xml', '<a/>', 'application/xml', 415, { error: 'Unsupported Content-Type' }],
+      ['no content type', 'hello', undefined, 415, { error: 'Unsupported Content-Type' }],
+    ] as const)(
+      'rejects %s before the lookup',
+      async (_name, body, contentType, status, expected) => {
+        await start();
+        const headers: Record<string, string> = { 'X-Twilio-Signature': 'sig' };
+        if (contentType) headers['Content-Type'] = contentType;
+        const init: RequestInit = { method: 'POST', headers, body };
+        if (!contentType) init.body = new Blob([body]);
+        const res = await fetch(`${base}/webhook?accountSid=${A}`, init);
+        expect(res.status).toBe(status);
+        expect(await res.json()).toEqual(expected);
+        expect(getTAC).not.toHaveBeenCalled();
+      }
+    );
+
+    it('accepts a signed JSON body that starts with a byte-order mark', async () => {
+      const a = await messagingTenant(A);
+      tenants.set(A, { tac: a.tac, voice: undefined as never });
+      const process = vi.spyOn(a.sms, 'processWebhook').mockResolvedValue(undefined);
+      await start();
+
+      const payload = { eventType: 'X', data: { accountId: A } };
+      const res = await postJson('/webhook', payload, token(A), `\uFEFF${JSON.stringify(payload)}`);
+      await a.tac.whenIdle();
+      expect(res.status).toBe(200);
+      expect(process).toHaveBeenCalledWith(payload, undefined);
+    });
+
+    it('checks a request with no body and no content type as an empty form', async () => {
+      await start();
+      const path = `/twilio/call-events/status?accountSid=${A}`;
+      vi.spyOn(tenants.get(A)!.voice, 'handleCallStatusEvent').mockResolvedValue({
+        status: 200,
+        content: '',
+        contentType: 'text/plain',
+      });
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: {
+          'X-Twilio-Signature': signForm(token(A), `https://localhost:${port}${path}`, {}),
+        },
+      });
+      expect(res.status).toBe(200);
     });
 
     it('returns 200 and processes nothing for a tenant with no messaging channels', async () => {
@@ -620,6 +897,20 @@ describe('TACServer multi-tenant mode', () => {
       await start({ webhookPaths: { cintel: '/cintel' } });
       const res = await postJson('/cintel', { accountId: A }, token(A));
       expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe(
+        'Conversation Intelligence is not enabled'
+      );
+    });
+
+    it('returns 500 without the error message when processing throws', async () => {
+      vi.spyOn(tenants.get(A)!.tac, 'isCintelEnabled').mockReturnValue(true);
+      vi.spyOn(tenants.get(A)!.tac, 'processCintelEvent').mockRejectedValue(
+        new Error('secret detail')
+      );
+      await start({ webhookPaths: { cintel: '/cintel' } });
+      const res = await postJson('/cintel', { accountId: A }, token(A));
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: 'Internal server error' });
     });
   });
 
