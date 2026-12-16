@@ -5,6 +5,7 @@ import type {
   CallEventKind,
   ConversationId,
   InitiateVoiceConversationOptions,
+  InitiateVoiceConversationOptionsOpenAIRealtime,
   MemoryMode,
   TwilioProviderCallbackResponse,
   VoiceTwiMLOptions,
@@ -142,7 +143,7 @@ export class VoiceProvider {
   /** Place an outbound call. Default: not supported. */
   // eslint-disable-next-line @typescript-eslint/require-await -- Default rejects without awaiting, but stays `async` so callers always get a Promise
   public async initiateOutboundConversation(
-    _options: InitiateVoiceConversationOptions
+    _options: InitiateVoiceConversationOptions | InitiateVoiceConversationOptionsOpenAIRealtime
   ): Promise<InitiateVoiceConversationResult> {
     throw new Error(`${this.constructor.name} does not support outbound calls.`);
   }

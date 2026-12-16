@@ -4,35 +4,22 @@ Example demonstrating ChatChannel integration with Twilio Agent Connect. Uses th
 
 ## Setup
 
-1. From the repository root, install and build the SDK:
+1. Copy `.env.example` to `../../.env` (the `getting_started/examples` directory) and fill in your credentials:
+   - Standard TAC credentials (Account SID, Auth Token, API credentials, Conversation Configuration ID)
+   - `TWILIO_CONVERSATIONS_SERVICE_SID` — Conversations v1 Service SID (starts with IS, **not** the Conversation Orchestrator configuration ID)
+   - `OPENAI_API_KEY` — OpenAI API key
+
+2. Install dependencies, from the repository root:
    ```bash
    npm install
-   npm run build
    ```
 
-2. Configure environment variables. From the `getting_started/examples/` directory, copy and fill in the template:
+3. Start the server, from the repository root:
    ```bash
-   cp .env.example .env
-   # Edit .env with your credentials
+   npm run example -- getting_started/examples/features/chat/app.ts
    ```
 
-   Required credentials:
-   - Standard TAC credentials (Account SID, Auth Token, API credentials, Conversation Orchestrator configuration ID: `TWILIO_CONVERSATION_CONFIGURATION_ID`)
-   - `TWILIO_CONVERSATIONS_SERVICE_SID` - Conversations v1 Service SID (starts with IS, **not** the Conversation Orchestrator configuration ID)
-   - `OPENAI_API_KEY` - OpenAI API key
-
-3. Install the example's dependencies:
-   ```bash
-   cd getting_started/examples/chat
-   npm install
-   ```
-
-4. Start the server:
-   ```bash
-   npm start
-   ```
-
-5. Open http://localhost:8000 in your browser
+4. Open http://localhost:8000 in your browser
 
 ## How it Works
 
@@ -43,7 +30,7 @@ Example demonstrating ChatChannel integration with Twilio Agent Connect. Uses th
    - Sends messages via Conversations SDK
    - Displays AI responses in real-time
 
-2. **Backend**: Standalone Fastify server with TAC + ChatChannel + OpenAI
+2. **Backend**: Fastify server with TAC + ChatChannel + OpenAI
    - `POST /token` — generates Conversations SDK access token
    - `POST /webhook` — Conversation Orchestrator webhook endpoint
    - Routes webhook events to ChatChannel

@@ -90,7 +90,9 @@ async function handleMessageReady(params: {
 
     return llmResponse;
   } catch (error) {
-    console.error(`Error processing message for conversation ${convId}:`, error);
+    // Log only the message: a raw error can carry the request it failed on, message text included.
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(`Error processing message for conversation ${convId}: ${reason}`);
     return 'Sorry, I encountered an error processing your message.';
   }
 }
