@@ -133,14 +133,34 @@ describe('analytics', () => {
     trackEvent('Message Received', configFor('AC123'), {
       account_sid: 'ACspoofed',
       multi_tenant_enabled: true,
+      sdk_version: '0.0.0',
       sdk_package: 'spoofed',
     });
 
-    expect(mockTrack.mock.calls[0]![0].properties).toMatchObject({
+    const call = mockTrack.mock.calls[0]![0];
+    expect(call.anonymousId).toBe('AC123');
+    expect(call.properties).toMatchObject({
       account_sid: 'AC123',
       multi_tenant_enabled: false,
       sdk_package: 'twilio-agent-connect-typescript',
     });
+    expect(call.properties.sdk_version).not.toBe('0.0.0');
+  });
+
+  it('sends no credentials from the config', () => {
+    const config = {
+      ...configFor('AC123', true),
+      authToken: 'test-auth-token',
+      apiKey: 'SKtest123',
+      apiSecret: 'test-api-secret',
+    };
+
+    trackEvent('Message Received', config, { channel: 'sms', conversation_id: 'conv-1' });
+
+    const sent = JSON.stringify(mockTrack.mock.calls[0]![0]);
+    for (const secret of [config.authToken, config.apiKey, config.apiSecret]) {
+      expect(sent).not.toContain(secret);
+    }
   });
 });
 
