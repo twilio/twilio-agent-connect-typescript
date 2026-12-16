@@ -135,7 +135,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session }) => {
   conversationHistory[convId].push({ role: 'user', content: message });
 
   const response = await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
+    model: 'gpt-5.4-mini',
     messages: [
       { role: 'system', content: systemPrompt },
       ...conversationHistory[convId],
@@ -257,7 +257,7 @@ const fastifyInstance = Fastify({ loggerInstance: createLogger() });
 
 # TAC Development / Contribution
 
-TAC uses npm workspaces for package management. Ensure you have Node.js and npm installed:
+TAC uses npm for package management. Ensure you have Node.js and npm installed:
 
 ```bash
 node --version  # Should be 22.13.0 or newer

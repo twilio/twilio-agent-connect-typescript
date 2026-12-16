@@ -36,35 +36,37 @@ Create services manually through the [Twilio Console](https://1console.twilio.co
 
 ## Step 2: Choose an Example
 
-TAC includes examples for different integration approaches, all under `examples/`, in the same layout as the [Python SDK](https://github.com/twilio/twilio-agent-connect-python): `examples/overview.ts`, and those in `examples/features/` and `examples/partners/`. They share the root `package.json`, so one `npm install` covers them, and they run against the SDK source with no build step. Most are single files; `features/chat/` and `features/multi-tenant/` are folders, since they come with a web page and a tenants file.
+TAC includes examples for different integration approaches, in the same layout as the [Python SDK](https://github.com/twilio/twilio-agent-connect-python). They share the root `package.json`, so one `npm install` covers them, and they run against the SDK source with no build step.
 
-### Framework-Agnostic Example
+### [`overview.ts`](examples/overview.ts) - Framework-Agnostic Pattern
 
-- **[`overview.ts`](examples/overview.ts)** — The core TAC pattern with no LLM SDK: memory injected into the system prompt with `MemoryPromptBuilder`, and a placeholder where any LLM call goes
+Learn the core pattern for manually extracting and injecting TAC memory into **any** agent framework:
+- Works with OpenAI, AWS Bedrock, Azure AI, GCP Vertex AI, custom agents
+- Full control over memory formatting and injection
+- Uses TAC's official `MemoryPromptBuilder` utility
+- **Start here** to understand how TAC memory works
 
-### Partner SDK Examples
+### [`partners/`](examples/partners/) - Partner SDK Examples
 
-- **[`partners/openai-chat-completions.ts`](examples/partners/openai-chat-completions.ts)** — OpenAI Chat Completions across Voice and SMS with conversation memory and user context
-- **[`partners/openai-realtime.ts`](examples/partners/openai-realtime.ts)** — Speech-to-speech voice calls bridging Twilio Media Streams to the OpenAI Realtime API
-- **[`partners/openai-gpt-live.ts`](examples/partners/openai-gpt-live.ts)** — Speech-to-speech voice calls bridging Twilio Media Streams to OpenAI GPT-Live
+Production-ready examples integrating TAC with partner SDKs:
+- **[`openai-chat-completions.ts`](examples/partners/openai-chat-completions.ts)**: OpenAI Chat Completions API with memory injected into the system prompt via `MemoryPromptBuilder`
+- **[`openai-realtime.ts`](examples/partners/openai-realtime.ts)**: Speech-to-speech voice calls bridging Twilio Media Streams to the OpenAI Realtime API
+- **[`openai-gpt-live.ts`](examples/partners/openai-gpt-live.ts)**: Speech-to-speech voice calls bridging Twilio Media Streams to OpenAI GPT-Live
 
-### Channel Examples
+### [`features/`](examples/features/) - Feature Examples
 
-- **[`features/whatsapp.ts`](examples/features/whatsapp.ts)** — WhatsApp channel with automatic memory retrieval
-- **[`features/rcs.ts`](examples/features/rcs.ts)** — RCS (Rich Communication Services) channel using the OpenAI Agents SDK
-- **[`features/chat/`](examples/features/chat/)** — Web-based chat using the Twilio Conversations JS SDK and `ChatChannel`
-- **[`features/relay-only.ts`](examples/features/relay-only.ts)** — ConversationRelay-only mode: get started with voice using just ConversationRelay, no Conversation Orchestrator
-
-### Feature Examples
-
-- **[`features/outbound.ts`](examples/features/outbound.ts)** — Agent-initiated outbound conversations via SMS, RCS, WhatsApp, or Voice
-- **[`features/handoff.ts`](examples/features/handoff.ts)** — Hand the conversation off to a human agent via a Twilio Studio Flow
-- **[`features/knowledge.ts`](examples/features/knowledge.ts)** — Answer questions by searching a Twilio Knowledge Base with the knowledge search tool
-- **[`features/voice-call-events.ts`](examples/features/voice-call-events.ts)** — Answering machine detection, recording, and call disposition on outbound calls — hang up on voicemail, track which calls went unreached
-- **[`features/voice-dtmf.ts`](examples/features/voice-dtmf.ts)** — Keypad input over ConversationRelay: collect an account number digit by digit and hand it to the agent as context
-- **[`features/voice-twiml-customization.ts`](examples/features/voice-twiml-customization.ts)** — Customize ConversationRelay TwiML attributes per call
-- **[`features/voice-streaming.ts`](examples/features/voice-streaming.ts)** — Stream LLM responses token-by-token for faster time-to-first-audio on voice, with interrupt handling
-- **[`features/multi-tenant/`](examples/features/multi-tenant/)** — One server answering webhooks for several Twilio accounts, one TAC per account
+- **[`voice-streaming.ts`](examples/features/voice-streaming.ts)**: Stream LLM responses token-by-token for ~40-50% faster time-to-first-audio
+- **[`handoff.ts`](examples/features/handoff.ts)**: Hand the conversation off to a human agent via a Twilio Studio Flow (works on voice and SMS)
+- **[`knowledge.ts`](examples/features/knowledge.ts)**: Answer questions by searching a Twilio Knowledge Base with the knowledge tool (works on voice and SMS)
+- **[`rcs.ts`](examples/features/rcs.ts)**: RCS (Rich Communication Services) channel with automatic memory retrieval
+- **[`whatsapp.ts`](examples/features/whatsapp.ts)**: WhatsApp channel with automatic memory retrieval
+- **[`outbound.ts`](examples/features/outbound.ts)**: Agent-initiated outbound conversations via SMS, RCS, WhatsApp, or Voice channels
+- **[`voice-dtmf.ts`](examples/features/voice-dtmf.ts)**: Keypad input over ConversationRelay — collect an account number digit by digit and hand it to the agent as context
+- **[`voice-call-events.ts`](examples/features/voice-call-events.ts)**: Answering machine detection, recording, and call disposition on outbound calls — hang up on voicemail, track which calls went unreached
+- **[`voice-twiml-customization.ts`](examples/features/voice-twiml-customization.ts)**: Customize ConversationRelay TwiML attributes, channel-wide and per call
+- **[`chat/`](examples/features/chat/)**: Twilio Conversations (Chat) channel example
+- **[`relay-only.ts`](examples/features/relay-only.ts)**: ConversationRelay-only mode — get started with voice using just ConversationRelay
+- **[`multi-tenant/`](examples/features/multi-tenant/)**: One server answering webhooks for several Twilio accounts, one TAC per account
 
 ## Step 3: Run an Example
 
@@ -104,8 +106,18 @@ Update `TWILIO_VOICE_PUBLIC_DOMAIN` in your `.env` file with your ngrok domain (
 Examples run from the repository root, with no build or separate install:
 
 ```bash
+npm run example -- getting_started/examples/overview.ts
 npm run example -- getting_started/examples/partners/openai-chat-completions.ts
+npm run example -- getting_started/examples/partners/openai-realtime.ts
+npm run example -- getting_started/examples/partners/openai-gpt-live.ts
+npm run example -- getting_started/examples/features/voice-streaming.ts
+npm run example -- getting_started/examples/features/handoff.ts
+npm run example -- getting_started/examples/features/knowledge.ts
+TWILIO_CONVERSATION_CONFIGURATION_ID= npm run example -- getting_started/examples/features/relay-only.ts
+npm run example -- getting_started/examples/features/multi-tenant/app.ts
 ```
+
+`relay-only.ts` needs no Conversation Configuration: a variable set in the shell, even to an empty value, wins over `.env`.
 
 `npm run example` is `tsx` with [`examples/tsconfig.json`](examples/tsconfig.json), which maps `twilio-agent-connect` to the SDK source, so SDK changes show up on the next run.
 

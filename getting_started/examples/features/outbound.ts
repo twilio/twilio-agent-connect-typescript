@@ -15,6 +15,7 @@
  *   # Send from a non-default sender (must be in TWILIO_PHONE_NUMBERS /
  *   # TWILIO_RCS_SENDER_IDS / TWILIO_WHATSAPP_NUMBERS)
  *   npm run example -- getting_started/examples/features/outbound.ts --to +16505551234 --channel sms --message "Hello!" --from +14440000000
+ *   npm run example -- getting_started/examples/features/outbound.ts --to +16505551234 --channel voice --from +14440000000
  *
  * Requires `OPENAI_API_KEY` in addition to the usual TAC env vars.
  * For voice calls, `TWILIO_VOICE_PUBLIC_DOMAIN` must also be set (e.g. via ngrok);

@@ -15,7 +15,7 @@ twilio-agent-connect-typescript/
 ├── getting_started/         # Getting started guide and examples
 │   ├── README.md            # Step-by-step tutorial
 │   ├── twilio-setup/        # Setup wizard (npm run setup)
-│   └── examples/            # Example apps (OpenAI, chat, WhatsApp, etc.)
+│   └── examples/            # Examples: overview.ts, features/, partners/
 ├── tests/                   # Vitest test suite
 └── package.json             # Package root (published as twilio-agent-connect)
 ```
@@ -37,28 +37,13 @@ npm install
 # Make your changes in packages/
 vim packages/core/src/lib/tac.ts
 
-# Build the packages
-npm run build
-
-# Test with examples (they automatically use your changes)
+# Test with examples (they run against the SDK source, so no build is needed)
 npm run example:getting-started
 ```
 
 ### 3. Dependency Management
 
-`getting_started/examples/overview.ts` and the examples in `features/` and `partners/` have no `package.json`. Their dependencies are root `devDependencies`, and `getting_started/examples/tsconfig.json` maps `twilio-agent-connect` to `src/index.ts`, so `npm run example -- <path>` runs them against the SDK source with no build.
-
-The other examples reference the local SDK using a `file:` dependency:
-
-```json
-{
-  "dependencies": {
-    "twilio-agent-connect": "file:../../.."
-  }
-}
-```
-
-This means changes are reflected immediately after rebuilding — no need to publish during development.
+The examples (`getting_started/examples/overview.ts` and those in `features/` and `partners/`) have no `package.json`. Their dependencies are root `devDependencies`, and `getting_started/examples/tsconfig.json` maps `twilio-agent-connect` to `src/index.ts`, so `npm run example -- <path>` runs them against the SDK source with no build. SDK changes show up on the next run.
 
 ### 4. Development Commands
 
@@ -127,11 +112,7 @@ its history.
 
 ### "Cannot find module 'twilio-agent-connect'"
 
-**Solution**: Build the package first
-
-```bash
-npm run build
-```
+**Solution**: Run examples with `npm run example -- <path>`, which uses `getting_started/examples/tsconfig.json` to map `twilio-agent-connect` to the SDK source. Plain `node` or `tsx` without that tsconfig can't resolve it.
 
 ### "Type errors in examples"
 
@@ -143,20 +124,14 @@ npm run typecheck
 
 ### "Changes not reflected in examples"
 
-**Solution**: Rebuild and restart
-
-```bash
-npm run build
-# Restart your example
-```
+**Solution**: Restart the example. `npm run example` reads the SDK source on startup; the `example:*` scripts use `tsx watch` and restart on their own.
 
 ## Best Practices
 
-1. **Always build before testing examples**
-2. **Keep examples simple and focused**
-3. **Document environment variables in .env.example**
-4. **Run linting and formatting before commits**
-5. **Write tests for new features**
+1. **Keep examples simple and focused**
+2. **Document environment variables in .env.example**
+3. **Run linting and formatting before commits**
+4. **Write tests for new features**
 
 ## Publishing
 
