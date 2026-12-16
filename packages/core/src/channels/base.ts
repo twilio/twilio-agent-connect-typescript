@@ -234,8 +234,7 @@ export abstract class BaseChannel {
     if (participant.type === 'UNKNOWN' && addresses.some(a => this.isOwnCoAddress(a))) {
       return;
     }
-    trackEvent('Conversation Started', {
-      account_sid: this.config.accountSid,
+    trackEvent('Conversation Started', this.config, {
       channel: this.channelType,
       conversation_id: participant.conversationId,
       has_profile_id: !!participant.profileId,

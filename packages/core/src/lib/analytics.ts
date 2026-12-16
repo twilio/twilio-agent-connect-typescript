@@ -1,5 +1,6 @@
 import { Analytics } from '@segment/analytics-node';
 import packageJson from '../../../../package.json' with { type: 'json' };
+import type { TACConfig } from './config';
 import { createLogger, Logger } from './logger';
 
 // The npm package name is unsuffixed, so it can't identify which Agent Connect
@@ -37,22 +38,32 @@ function getClient(): Analytics | null {
   return client;
 }
 
-type EventProperties = { account_sid: string } & Record<string, unknown>;
-
 /**
  * Record a telemetry event. Never throws.
  *
+ * `config` is the config of the TAC the event belongs to. It supplies
+ * `account_sid`, also used as the anonymous id, and `multi_tenant_enabled`.
+ *
  * @internal
  */
-export function trackEvent(event: string, properties: EventProperties): void {
+export function trackEvent(
+  event: string,
+  config: Pick<TACConfig, 'accountSid' | 'accountSidInCallbackUrls'>,
+  properties: Record<string, unknown> = {}
+): void {
   try {
     const analytics = getClient();
     if (!analytics) return;
     analytics.track({
-      anonymousId: properties.account_sid,
+      anonymousId: config.accountSid,
       event,
+      // SDK-owned properties last so a caller-supplied value cannot displace them.
       properties: {
         ...properties,
+        account_sid: config.accountSid,
+        // Only a multi-tenant server or the instance cache tags callback URLs,
+        // so the tag doubles as the multi-tenant marker.
+        multi_tenant_enabled: config.accountSidInCallbackUrls,
         sdk_version: packageJson.version,
         sdk_package: SDK_PACKAGE,
       },

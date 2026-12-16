@@ -629,8 +629,7 @@ export class TAC {
       return;
     }
     this.reportedEnded.set(conversationId, true);
-    trackEvent('Conversation Ended', {
-      account_sid: this.config.accountSid,
+    trackEvent('Conversation Ended', this.config, {
       conversation_id: conversationId,
       ...(durationMs !== undefined && { duration_ms: durationMs }),
     });

@@ -389,8 +389,7 @@ export class ConversationRelayProvider extends VoiceProvider {
           'Conversation initialization succeeded'
         );
 
-        trackEvent('Conversation Initialized', {
-          account_sid: this.tacConfig.accountSid,
+        trackEvent('Conversation Initialized', this.tacConfig, {
           channel: 'voice',
           conversation_id: conversationId,
           provider: this.providerId,
@@ -658,8 +657,7 @@ export class ConversationRelayProvider extends VoiceProvider {
       });
     }
 
-    trackEvent('Voice Interrupt', {
-      account_sid: this.tacConfig.accountSid,
+    trackEvent('Voice Interrupt', this.tacConfig, {
       channel: 'voice',
       conversation_id: conversationId,
       ...(durationUntilInterruptMs !== undefined && {
@@ -740,8 +738,7 @@ export class ConversationRelayProvider extends VoiceProvider {
         }
       }
 
-      trackEvent('Websocket Disconnected', {
-        account_sid: this.tacConfig.accountSid,
+      trackEvent('Websocket Disconnected', this.tacConfig, {
         channel: 'voice',
         conversation_id: conversationId,
         provider: this.providerId,
