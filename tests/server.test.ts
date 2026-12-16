@@ -3,6 +3,7 @@ import { createTestTAC } from './helpers/tac';
 import { TAC, TACConfig, SMSChannel, RCSChannel, VoiceChannel } from '@twilio/tac-core';
 import { TACServer } from '@twilio/tac-server';
 import WebSocket from 'ws';
+import { handshakeStatus } from './helpers/websocket';
 
 // Mock twilio module - use vi.hoisted since vi.mock is hoisted to top of file
 const { mockValidateRequest, mockValidateRequestWithBody } = vi.hoisted(() => ({
@@ -1471,6 +1472,53 @@ describe('TACServer WebSocket signature validation', () => {
     tac.shutdown();
   });
 
+  it('should refuse the handshake with 503 when no voice channel is registered', async () => {
+    mockValidateRequest.mockReturnValue(true);
+    const smsOnly = await createTestTAC(new TACConfig(getTestConfig()));
+    smsOnly.registerChannel(new SMSChannel(smsOnly));
+    server = new TACServer(smsOnly, { development: true, port: currentPort });
+    await server.start();
+
+    const ws = new WebSocket(`ws://localhost:${currentPort}/ws`, {
+      headers: { 'X-Twilio-Signature': 'valid-signature' },
+    });
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 503,
+      body: { error: 'Service unavailable' },
+    });
+    smsOnly.shutdown();
+  });
+
+  it('should refuse a missing signature without checking it', async () => {
+    server = new TACServer(tac, { development: true, port: currentPort });
+    await server.start();
+
+    const ws = new WebSocket(`ws://localhost:${currentPort}/ws`);
+    expect((await handshakeStatus(ws)).status).toBe(403);
+    expect(mockValidateRequest).not.toHaveBeenCalled();
+  });
+
+  it('should log and refuse with 500 when the signature check throws', async () => {
+    mockValidateRequest.mockImplementation(() => {
+      throw new Error('secret detail');
+    });
+    server = new TACServer(tac, { development: true, port: currentPort });
+    const logError = vi.spyOn(server.fastify.log, 'error');
+    await server.start();
+
+    const ws = new WebSocket(`ws://localhost:${currentPort}/ws`, {
+      headers: { 'x-twilio-signature': 'any' },
+    });
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 500,
+      body: { error: 'Internal server error' },
+    });
+    expect(logError).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      'WebSocket connection failed'
+    );
+  });
+
   it('should reject WebSocket without X-Twilio-Signature', async () => {
     mockValidateRequest.mockReturnValue(false);
 
@@ -1483,12 +1531,10 @@ describe('TACServer WebSocket signature validation', () => {
 
     const ws = new WebSocket(`ws://localhost:${currentPort}/ws`);
 
-    const closeCode = await new Promise<number>((resolve, reject) => {
-      ws.on('close', (code: number) => resolve(code));
-      ws.on('error', (err: Error) => reject(err));
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 403,
+      body: { error: 'Invalid webhook signature' },
     });
-
-    expect(closeCode).toBe(1008);
   });
 
   it('should reject WebSocket with invalid Twilio signature', async () => {
@@ -1505,12 +1551,10 @@ describe('TACServer WebSocket signature validation', () => {
       headers: { 'X-Twilio-Signature': 'invalid-signature' },
     });
 
-    const closeCode = await new Promise<number>((resolve, reject) => {
-      ws.on('close', (code: number) => resolve(code));
-      ws.on('error', (err: Error) => reject(err));
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 403,
+      body: { error: 'Invalid webhook signature' },
     });
-
-    expect(closeCode).toBe(1008);
   });
 
   it('should accept WebSocket with valid Twilio signature', async () => {
@@ -1610,12 +1654,10 @@ describe('TACServer WebSocket signature validation', () => {
       },
     });
 
-    const closeCode = await new Promise<number>((resolve, reject) => {
-      ws.on('close', (code: number) => resolve(code));
-      ws.on('error', (err: Error) => reject(err));
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 403,
+      body: { error: 'Invalid webhook signature' },
     });
-
-    expect(closeCode).toBe(1008);
   });
 });
 

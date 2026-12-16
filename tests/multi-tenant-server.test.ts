@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import twilio from 'twilio';
 import WebSocket from 'ws';
 import { createHash } from 'node:crypto';
+import net from 'node:net';
 import { Writable } from 'node:stream';
 import pino from 'pino';
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios';
@@ -14,6 +15,7 @@ import {
 } from '@twilio/tac-core';
 import { TACServer } from '@twilio/tac-server';
 import { createTestTAC } from './helpers/tac';
+import { handshakeStatus, rawUpgrade } from './helpers/websocket';
 
 const sid = (n: number): string => 'AC' + n.toString(16).padStart(32, '0');
 const A = sid(0xa);
@@ -990,11 +992,8 @@ describe('TACServer multi-tenant mode', () => {
       ws.close();
     });
 
-    it('does not lose messages sent before the tenant TAC is ready', async () => {
-      const received: string[] = [];
-      vi.spyOn(tenants.get(A)!.voice, 'handleWebSocketConnection').mockImplementation(socket => {
-        socket.on('message', data => received.push(data.toString()));
-      });
+    it('does not upgrade until the tenant lookup settles', async () => {
+      vi.spyOn(tenants.get(A)!.voice, 'handleWebSocketConnection').mockImplementation(() => {});
       let release!: () => void;
       const gate = new Promise<void>(r => (release = r));
       getTAC.mockImplementation(async (accountSid: string) => {
@@ -1006,14 +1005,29 @@ describe('TACServer multi-tenant mode', () => {
       const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
         headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
       });
-      await new Promise(resolve => ws.on('open', resolve));
-      ws.send('{"type":"setup"}');
-      ws.send('{"type":"prompt"}');
-      await new Promise(r => setTimeout(r, 50));
+      let opened = false;
+      ws.on('open', () => (opened = true));
+      await new Promise(r => setTimeout(r, 200));
+      expect(opened).toBe(false);
       release();
-
-      await vi.waitFor(() => expect(received).toEqual(['{"type":"setup"}', '{"type":"prompt"}']));
+      await vi.waitFor(() => expect(opened).toBe(true));
       ws.close();
+    });
+
+    it('accepts a full-URL signature over the URL exactly as sent', async () => {
+      const handle = vi
+        .spyOn(tenants.get(A)!.voice, 'handleWebSocketConnection')
+        .mockImplementation(() => {});
+      await start();
+      const target = `/w%73?accountSid=${A}&x=a'b`;
+      const host = `LocalHost:${port}`;
+      const signature = twilio.getExpectedTwilioSignature(token(A), `wss://${host}${target}`, {});
+      const status = await rawUpgrade(port, target, {
+        Host: host,
+        'X-Twilio-Signature': signature,
+      });
+      expect(status).toBe(101);
+      await vi.waitFor(() => expect(handle).toHaveBeenCalled());
     });
 
     it('keeps the tenant busy while the socket is open', async () => {
@@ -1030,30 +1044,50 @@ describe('TACServer multi-tenant mode', () => {
     });
 
     it.each([
-      ['no accountSid', '', () => signWs(token(A), {}), 1008],
+      ['no accountSid', '', () => signWs(token(A), {})],
       [
         'a malformed accountSid',
         '?accountSid=ACbad',
         () => signWs(token(A), { accountSid: 'ACbad' }),
-        1008,
+      ],
+      [
+        'a repeated accountSid',
+        `?accountSid=${A}&accountSid=${A}`,
+        () => signWs(token(A), { accountSid: A }),
       ],
       [
         'an unknown account',
         `?accountSid=${UNKNOWN}`,
         () => signWs(token(UNKNOWN), { accountSid: UNKNOWN }),
-        1008,
       ],
-      [
-        "another tenant's token",
-        `?accountSid=${A}`,
-        () => signWs(token(B), { accountSid: A }),
-        1008,
-      ],
-    ])('closes the socket for %s', async (_label, query, signature, code) => {
+      ["another tenant's token", `?accountSid=${A}`, () => signWs(token(B), { accountSid: A })],
+    ])('refuses the handshake with 403 for %s', async (_label, query, signature) => {
       await start();
       const ws = new WebSocket(wsUrl(query), { headers: { 'x-twilio-signature': signature() } });
-      const closed = await closeOf(ws);
-      expect(closed.code).toBe(code);
+      const refused = await handshakeStatus(ws);
+      expect(refused).toEqual({ status: 403, body: { error: 'Invalid webhook signature' } });
+    });
+
+    it('refuses a missing signature with 403 without calling getTAC', async () => {
+      const { logger, records } = recordingLogger();
+      await start({ fastify: { loggerInstance: logger } });
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`));
+      expect((await handshakeStatus(ws)).status).toBe(403);
+      expect(getTAC).not.toHaveBeenCalled();
+      expect(
+        records.find(r => r.msg === 'WebSocket connection rejected: missing signature')
+      ).toMatchObject({ accountSid: A });
+    });
+
+    it('refuses a missing host with 403 before the lookup', async () => {
+      await start();
+      const signature = signWs(token(A), { accountSid: A });
+      const status = await rawUpgrade(port, `/ws?accountSid=${A}`, {
+        Host: '',
+        'X-Twilio-Signature': signature,
+      });
+      expect(status).toBe(403);
+      expect(getTAC).not.toHaveBeenCalled();
     });
 
     it('rejects a host header that is not a valid URL host, and keeps serving', async () => {
@@ -1064,19 +1098,22 @@ describe('TACServer multi-tenant mode', () => {
           'x-forwarded-host': 'example.com:99999',
         },
       });
-      expect((await closeOf(ws)).code).toBe(1008);
+      expect((await handshakeStatus(ws)).status).toBe(403);
 
       const res = await fetch(`${base}/twiml`, { method: 'POST' });
       expect(res.status).toBe(400);
     });
 
-    it("closes the socket when getTAC returns another account's TAC", async () => {
+    it("refuses the handshake with 503 when getTAC returns another account's TAC", async () => {
       getTAC.mockResolvedValue(tenants.get(B)!.tac);
       await start();
       const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
         headers: { 'x-twilio-signature': signWs(token(B), { accountSid: A }) },
       });
-      expect((await closeOf(ws)).code).toBe(1011);
+      expect(await handshakeStatus(ws)).toEqual({
+        status: 503,
+        body: { error: 'Service unavailable' },
+      });
     });
 
     it('logs a bad signature', async () => {
@@ -1085,34 +1122,81 @@ describe('TACServer multi-tenant mode', () => {
       const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
         headers: { 'x-twilio-signature': signWs(token(B), { accountSid: A }) },
       });
-      ws.on('error', () => {});
-      await closeOf(ws);
+      await handshakeStatus(ws);
       const rejected = records.find(
         r => r.msg === 'WebSocket connection rejected: invalid Twilio signature'
       );
       expect(rejected).toMatchObject({ accountSid: A, hasSignature: true });
     });
 
-    it('drops the socket for a tenant with no voice channel', async () => {
+    it('refuses the handshake with 503 for a tenant with no voice channel', async () => {
       const bare = await TAC.create({ config: tenantConfig(A) });
       getTAC.mockResolvedValue(bare);
       await start();
       const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
         headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
       });
-      ws.on('error', () => {});
-      const closed = await closeOf(ws);
-      expect(closed.code).not.toBe(1000);
+      expect((await handshakeStatus(ws)).status).toBe(503);
       bare.shutdown();
     });
 
-    it('closes with 1011 when getTAC throws', async () => {
+    it('refuses the handshake with 503 when the tenant voice paths differ', async () => {
+      const other = await voiceTenant(A, { voiceActionPath: '/other' });
+      getTAC.mockResolvedValue(other.tac);
+      const { logger, records } = recordingLogger();
+      await start({ fastify: { loggerInstance: logger } });
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
+      });
+      expect((await handshakeStatus(ws)).status).toBe(503);
+      expect(
+        records.find(
+          r => r.msg === 'WebSocket for a tenant whose voice channel is missing or misconfigured'
+        )
+      ).toMatchObject({ accountSid: A, field: 'voiceActionPath' });
+      other.tac.shutdown();
+    });
+
+    it('refuses the handshake with 503 when getTAC throws', async () => {
       getTAC.mockRejectedValueOnce(new Error('db down'));
       await start();
       const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
         headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
       });
-      expect((await closeOf(ws)).code).toBe(1011);
+      expect((await handshakeStatus(ws)).status).toBe(503);
+    });
+
+    it('logs and refuses with 500 when a check after the lookup throws', async () => {
+      const { tac } = tenants.get(A)!;
+      vi.spyOn(tac, 'getChannel').mockImplementation(() => {
+        throw new Error('secret detail');
+      });
+      const { logger, records } = recordingLogger();
+      await start({ fastify: { loggerInstance: logger } });
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
+      });
+      expect(await handshakeStatus(ws)).toEqual({
+        status: 500,
+        body: { error: 'Internal server error' },
+      });
+      expect(records.find(r => r.msg === 'WebSocket connection failed')).toMatchObject({
+        accountSid: A,
+      });
+      expect(tac.isIdle()).toBe(true);
+    });
+
+    it('tags callback URLs for a custom getTAC tenant first reached over the WebSocket', async () => {
+      const { tac, voice } = tenants.get(A)!;
+      vi.spyOn(voice, 'handleWebSocketConnection').mockImplementation(() => {});
+      const enable = vi.spyOn(tac, 'enableAccountSidInCallbackUrls');
+      await start();
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
+      });
+      await new Promise(resolve => ws.on('open', resolve));
+      expect(enable).toHaveBeenCalled();
+      ws.close();
     });
 
     it('logs a failed HTTP request while connecting without its request config', async () => {
@@ -1131,23 +1215,38 @@ describe('TACServer multi-tenant mode', () => {
     });
 
     it('releases the tenant when the caller hangs up before the TAC is ready', async () => {
+      let entered!: () => void;
+      const lookingUp = new Promise<void>(r => (entered = r));
       let release!: () => void;
       const gate = new Promise<void>(r => (release = r));
       getTAC.mockImplementation(async (accountSid: string) => {
+        entered();
         await gate;
         return tenants.get(accountSid)?.tac;
       });
       const handle = vi.spyOn(tenants.get(A)!.voice, 'handleWebSocketConnection');
       await start();
 
-      const ws = new WebSocket(wsUrl(`?accountSid=${A}`), {
-        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A }) },
-      });
-      await new Promise(resolve => ws.on('open', resolve));
-      ws.close();
+      const socket = net.connect(port, '127.0.0.1');
+      socket.on('error', () => {});
+      socket.write(
+        [
+          `GET /ws?accountSid=${A} HTTP/1.1`,
+          `Host: localhost:${port}`,
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+          'Sec-WebSocket-Version: 13',
+          `X-Twilio-Signature: ${signWs(token(A), { accountSid: A })}`,
+          '',
+          '',
+        ].join('\r\n')
+      );
+      await lookingUp;
+      socket.destroy();
       await new Promise(r => setTimeout(r, 50));
       release();
-      await new Promise(r => setTimeout(r, 50));
+      await new Promise(r => setTimeout(r, 100));
 
       expect(handle).not.toHaveBeenCalled();
       expect(tenants.get(A)!.tac.isIdle()).toBe(true);
@@ -1302,7 +1401,7 @@ describe('TACServer multi-tenant mode', () => {
       const ws = new WebSocket(`ws://localhost:${port}/ws?accountSid=${A}`, {
         headers: { 'x-twilio-signature': signature },
       });
-      expect(await new Promise<number>(resolve => ws.on('close', resolve))).toBe(1011);
+      expect((await handshakeStatus(ws)).status).toBe(503);
       expect(backingOff()).toHaveLength(2);
       expect(error.mock.calls.filter(call => call[1] === 'TAC lookup failed')).toHaveLength(1);
 
@@ -1319,8 +1418,7 @@ describe('TACServer multi-tenant mode', () => {
       const ws = new WebSocket(`ws://localhost:${port}/ws?accountSid=${A}`, {
         headers: { 'x-twilio-signature': signature },
       });
-      const code = await new Promise<number>(resolve => ws.on('close', resolve));
-      expect(code).toBe(1008);
+      expect((await handshakeStatus(ws)).status).toBe(403);
       expect(configured).toEqual([]);
       await stop();
     });

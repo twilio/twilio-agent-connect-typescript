@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import Fastify, {
   FastifyError,
   FastifyInstance,
@@ -187,8 +188,19 @@ const FORBIDDEN_BODY = { error: 'Invalid webhook signature' };
 
 const INTERNAL_ERROR_BODY = { error: 'Internal server error' };
 
+const UNAVAILABLE_BODY = { error: 'Service unavailable' };
+
+const REFUSAL_BODIES = { 403: FORBIDDEN_BODY, 500: INTERNAL_ERROR_BODY, 503: UNAVAILABLE_BODY };
+
 /** Error code the JSON parser gives a multi-tenant body that is not valid UTF-8. */
 const INVALID_UTF8_BODY = 'TAC_ERR_INVALID_UTF8_BODY';
+
+/** Whether `signature` is Twilio's signature of `url`, exactly as written, with no params. */
+function signatureMatches(authToken: string, signature: string, url: string): boolean {
+  const expected = Buffer.from(twilio.getExpectedTwilioSignature(authToken, url, {}));
+  const given = Buffer.from(signature);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
 
 /**
  * Default server configuration
@@ -260,6 +272,11 @@ export class TACServer {
     voiceActionPath: string;
     voiceCallEventPath: string;
   };
+  /** Each checked voice WebSocket upgrade's TAC and voice channel, until its handler runs. */
+  private readonly socketTargets = new WeakMap<
+    FastifyRequest,
+    { tac: TAC; voiceChannel: VoiceChannel }
+  >();
   /** Each in-flight request's target and the release for its activity. */
   private readonly requestTargets = new WeakMap<
     FastifyRequest,
@@ -655,7 +672,7 @@ export class TACServer {
     const verify = memoized(authToken => this.isValidRequestSignature(request, authToken));
     const tac = await this.lookUpTenant(accountSid, verify);
     if (tac === 'unavailable') {
-      await reply.code(503).send({ error: 'Service unavailable' });
+      await reply.code(503).send(UNAVAILABLE_BODY);
       return;
     }
     if (tac === 'wrong-account') {
@@ -726,21 +743,26 @@ export class TACServer {
   ): boolean {
     const signature = request.headers['x-twilio-signature'] as string;
     const wsProto = this.getForwardedProto(request) === 'https' ? 'wss' : 'ws';
-    let fullUrl: URL;
+    // Twilio signs the URL as it requested it. `URL`, and so `validateRequest`,
+    // would lowercase the host and re-encode the path and query.
+    const rawUrl = `${wsProto}://${host}${request.url}`;
+    let parsed: URL;
     try {
-      fullUrl = new URL(`${wsProto}://${host}${request.url}`);
+      parsed = new URL(rawUrl);
     } catch {
       return false;
     }
     const params: Record<string, string> = {};
-    fullUrl.searchParams.forEach((value, key) => {
+    parsed.searchParams.forEach((value, key) => {
       params[key] = value;
     });
-    const url = fullUrl.origin + fullUrl.pathname;
+    const url = parsed.origin + parsed.pathname;
 
     return (
       twilio.validateRequest(authToken, signature, url, params) ||
-      (acceptFullUrl && twilio.validateRequest(authToken, signature, fullUrl.toString(), {}))
+      (acceptFullUrl &&
+        (signatureMatches(authToken, signature, rawUrl) ||
+          twilio.validateRequest(authToken, signature, rawUrl, {})))
     );
   }
 
@@ -752,120 +774,104 @@ export class TACServer {
     voiceChannel.handleWebSocketConnection(socket);
   }
 
-  private handleSingleTenantSocket(
-    socket: WebSocket,
-    request: FastifyRequest,
-    single: RequestTarget
-  ): void {
-    const signature = request.headers['x-twilio-signature'] as string;
-    const host = this.getForwardedHost(request);
-
-    if (!host) {
-      this.fastify.log.warn('WebSocket connection rejected: missing host header');
-      socket.close(1008, 'Invalid request');
+  /**
+   * `preValidation` for the voice WebSocket route. @fastify/websocket upgrades
+   * only in the route handler, so a reply sent here refuses the handshake with
+   * an HTTP status and the socket is never opened. On success the tenant's TAC
+   * and voice channel are kept for the handler.
+   */
+  private async authorizeWebSocket(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const outcome = await this.checkWebSocket(request);
+    if (typeof outcome === 'number') {
+      await reply.code(outcome).send(REFUSAL_BODIES[outcome]);
       return;
     }
-
-    if (!this.isValidWebSocketSignature(request, host, single.tac.getConfig().authToken, false)) {
-      this.fastify.log.warn(
-        { url: request.url.split('?')[0], hasSignature: !!signature },
-        'WebSocket connection rejected: invalid Twilio signature'
-      );
-      socket.close(1008, 'Invalid signature');
-      return;
-    }
-
-    if (!single.voiceChannel) {
-      socket.terminate();
-      return;
-    }
-
-    this.connectVoiceSocket(socket, single.tac, single.voiceChannel);
+    this.socketTargets.set(request, outcome);
   }
 
-  /**
-   * Multi-tenant WebSocket: the upgrade carries no Account SID of its own, so
-   * it comes from the `accountSid` TAC added to the URL it wrote into the
-   * TwiML. ConversationRelay sends its `setup` message right after the
-   * upgrade, before the tenant lookup finishes, so messages are buffered and
-   * replayed to the voice channel.
-   */
-  private handleMultiTenantSocket(socket: WebSocket, request: FastifyRequest): void {
+  /** The TAC and voice channel a WebSocket upgrade is for, or the status to refuse it with. */
+  private async checkWebSocket(
+    request: FastifyRequest
+  ): Promise<{ tac: TAC; voiceChannel: VoiceChannel } | 403 | 500 | 503> {
+    try {
+      return await this.findSocketTarget(request);
+    } catch (err) {
+      const query = request.query as Record<string, unknown> | undefined;
+      const sid = this.single ? undefined : query?.accountSid;
+      const accountSid = typeof sid === 'string' && ACCOUNT_SID_PATTERN.test(sid) ? sid : undefined;
+      this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'WebSocket connection failed');
+      return 500;
+    }
+  }
+
+  private async findSocketTarget(
+    request: FastifyRequest
+  ): Promise<{ tac: TAC; voiceChannel: VoiceChannel } | 403 | 503> {
     const host = this.getForwardedHost(request);
     if (!host) {
       this.fastify.log.warn('WebSocket connection rejected: missing host header');
-      socket.close(1008, 'Invalid request');
-      return;
+      return 403;
+    }
+
+    if (this.single) {
+      if (!request.headers['x-twilio-signature']) {
+        this.fastify.log.warn('WebSocket connection rejected: missing signature');
+        return 403;
+      }
+      const { tac, voiceChannel } = this.single;
+      if (!this.isValidWebSocketSignature(request, host, tac.getConfig().authToken, false)) {
+        this.fastify.log.warn(
+          { url: request.url.split('?')[0], hasSignature: true },
+          'WebSocket connection rejected: invalid Twilio signature'
+        );
+        return 403;
+      }
+      if (!voiceChannel) {
+        this.fastify.log.error('WebSocket connection rejected: no voice channel');
+        return 503;
+      }
+      return { tac, voiceChannel };
     }
 
     const query = request.query as Record<string, unknown> | undefined;
     const accountSid = typeof query?.accountSid === 'string' ? query.accountSid : undefined;
     if (!accountSid || !ACCOUNT_SID_PATTERN.test(accountSid)) {
       this.fastify.log.warn('WebSocket connection rejected: missing or invalid accountSid');
-      socket.close(1008, 'Invalid request');
-      return;
+      return 403;
     }
-
-    const buffered: Array<[WebSocket.RawData, boolean]> = [];
-    const buffer = (data: WebSocket.RawData, isBinary: boolean): void => {
-      buffered.push([data, isBinary]);
-    };
-    socket.on('message', buffer);
-    let closedEarly = false;
-    const onEarlyClose = (): void => {
-      closedEarly = true;
-    };
-    socket.once('close', onEarlyClose);
+    if (!request.headers['x-twilio-signature']) {
+      this.fastify.log.warn({ accountSid }, 'WebSocket connection rejected: missing signature');
+      return 403;
+    }
 
     const verify = memoized(authToken =>
       this.isValidWebSocketSignature(request, host, authToken, true)
     );
-    void (async (): Promise<void> => {
-      const tac = await this.lookUpTenant(accountSid, verify);
-      socket.off('close', onEarlyClose);
-      socket.off('message', buffer);
-      if (closedEarly) return;
-
-      if (tac === 'unavailable' || tac === 'wrong-account') {
-        socket.close(1011, 'Service unavailable');
-        return;
-      }
-      if (!tac && !verify.rejected) {
-        this.fastify.log.warn({ accountSid }, 'WebSocket connection rejected: unknown account');
-        socket.close(1008, 'Invalid signature');
-        return;
-      }
-      if (!tac || !verify(tac.getConfig().authToken)) {
-        this.fastify.log.warn(
-          { accountSid, hasSignature: !!request.headers['x-twilio-signature'] },
-          'WebSocket connection rejected: invalid Twilio signature'
-        );
-        socket.close(1008, 'Invalid signature');
-        return;
-      }
-      const voiceChannel = tac.getChannel<VoiceChannel>('voice');
-      if (!voiceChannel) {
-        this.fastify.log.error(
-          { accountSid },
-          'WebSocket for a tenant whose voice channel is missing or misconfigured'
-        );
-        socket.terminate();
-        return;
-      }
-      tac.tagLogsWithAccountSid();
-
-      this.connectVoiceSocket(socket, tac, voiceChannel);
-      for (const [data, isBinary] of buffered) {
-        socket.emit('message', data, isBinary);
-      }
-    })().catch((err: unknown) => {
-      // This handler returns before the lookup settles, so @fastify/websocket
-      // never sees a rejection; an uncaught one would take down every tenant.
-      this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'WebSocket connection failed');
-      if (socket.readyState === socket.OPEN || socket.readyState === socket.CONNECTING) {
-        socket.close(1011, 'Service unavailable');
-      }
-    });
+    const tac = await this.lookUpTenant(accountSid, verify);
+    if (tac === 'unavailable' || tac === 'wrong-account') return 503;
+    if (!tac && !verify.rejected) {
+      this.fastify.log.warn({ accountSid }, 'WebSocket connection rejected: unknown account');
+      return 403;
+    }
+    if (!tac || !verify(tac.getConfig().authToken)) {
+      this.fastify.log.warn(
+        { accountSid, hasSignature: true },
+        'WebSocket connection rejected: invalid Twilio signature'
+      );
+      return 403;
+    }
+    const voiceChannel = tac.getChannel<VoiceChannel>('voice');
+    const mismatch = this.mismatchedVoicePath(tac);
+    if (!voiceChannel || mismatch) {
+      this.fastify.log.error(
+        { accountSid, field: mismatch },
+        'WebSocket for a tenant whose voice channel is missing or misconfigured'
+      );
+      return 503;
+    }
+    tac.enableAccountSidInCallbackUrls();
+    tac.tagLogsWithAccountSid();
+    return { tac, voiceChannel };
   }
 
   /**
@@ -1020,12 +1026,25 @@ export class TACServer {
     await this.fastify.register(fastify => {
       fastify.get(
         this.voicePaths.voiceWebsocketPath,
-        { websocket: true },
+        {
+          websocket: true,
+          preValidation: (request, reply) => this.authorizeWebSocket(request, reply),
+        },
         (socket: WebSocket, request: FastifyRequest) => {
-          if (this.single) {
-            this.handleSingleTenantSocket(socket, request, this.single);
-          } else {
-            this.handleMultiTenantSocket(socket, request);
+          const { tac, voiceChannel } = this.socketTargets.get(request)!;
+          this.socketTargets.delete(request);
+          // Activity starts here, not in preValidation: a caller that hangs up
+          // during the lookup never reaches this handler.
+          try {
+            this.connectVoiceSocket(socket, tac, voiceChannel);
+          } catch (err) {
+            // @fastify/websocket's default handler would log the raw error.
+            const accountSid = this.single ? undefined : tac.getConfig().accountSid;
+            this.fastify.log.error(
+              { accountSid, ...errorLogFields(err) },
+              'WebSocket connection failed'
+            );
+            socket.close(1011, 'Service unavailable');
           }
         }
       );
