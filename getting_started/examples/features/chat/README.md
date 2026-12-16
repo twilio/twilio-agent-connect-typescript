@@ -4,7 +4,7 @@ Example demonstrating ChatChannel integration with Twilio Agent Connect. Uses th
 
 ## Setup
 
-1. Copy `.env.example` to `../../.env` (the `getting_started/examples` directory) and fill in your credentials:
+1. Add the variables in this folder's `.env.example` to `../../.env` (in the `getting_started/examples` directory; create it from `../../.env.example` first if you don't have one), and fill in your credentials:
    - Standard TAC credentials (Account SID, Auth Token, API credentials, Conversation Configuration ID)
    - `TWILIO_CONVERSATIONS_SERVICE_SID` — Conversations v1 Service SID (starts with IS, **not** the Conversation Orchestrator configuration ID)
    - `OPENAI_API_KEY` — OpenAI API key
@@ -39,43 +39,25 @@ Example demonstrating ChatChannel integration with Twilio Agent Connect. Uses th
 
 ## Architecture
 
-```mermaid
-sequenceDiagram
-    participant Browser
-    participant Server
-    participant OpenAI
-    participant TC as Twilio Conversations
-    participant CO as Conversation Orchestrator
-
-    Browser->>Server: 1. POST /token
-    Server-->>Browser: Access Token
-
-    Browser->>TC: 2. Create Conversation & Send Message (SDK)
-    TC-->>CO: 3. Passive hydration
-
-    CO->>Server: 4. POST /webhook (COMMUNICATION_CREATED)
-
-    Server->>OpenAI: 5. Generate response
-    OpenAI-->>Server: AI response
-
-    Server->>CO: 6. POST /v2/Conversations/{id}/Actions (SEND_MESSAGE)
-    CO-->>TC: 7. Deliver message
-
-    TC->>Browser: 8. Message Added (SDK event)
+```
+Browser (Conversations JS SDK) -> Twilio Conversations ->
+  Conversation Orchestrator -> webhook -> server -> AI ->
+  Conversation Orchestrator Actions API -> Twilio Conversations ->
+  Browser (Conversations JS SDK)
 ```
 
-## Testing
-
-1. Start the server and open http://localhost:8000
-2. Type a message (conversation is created automatically)
-3. AI responds via OpenAI
-4. Check server logs to see:
-   - Token generation
-   - Webhook routing to ChatChannel
-   - Actions API calls with `channel='CHAT'`
+1. Browser fetches access token from `POST /token`
+2. Browser creates conversation and sends message via Conversations JS SDK
+3. Twilio Conversations passes messages to Conversation Orchestrator (passively)
+4. Conversation Orchestrator sends `COMMUNICATION_CREATED` webhook to `POST /webhook`
+5. Server calls OpenAI for a response
+6. Server sends response via Conversation Orchestrator Actions API (`SEND_MESSAGE`)
+7. Conversation Orchestrator delivers message to Twilio Conversations
+8. Twilio Conversations pushes message to browser via Conversations JS SDK
 
 ## Notes
 
 - Conversations are created client-side by the Conversations SDK
 - The backend receives webhook events from Conversation Orchestrator
 - Messages from the AI agent (`ai-agent`) are filtered out to prevent echo
+- Email identities enable TAC memory profile resolution via identity auto-detection
