@@ -1,5 +1,5 @@
 "use strict"
 export const DOC_VERSIONS = [
 	'stable',
-	'v2.7',
+	'v2.8',
 ];

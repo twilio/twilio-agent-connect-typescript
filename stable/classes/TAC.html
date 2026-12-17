@@ -178,7 +178,7 @@
 callbacks, and coordinates between memory, conversations, and LLM integrations.</p>
 </div></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L93">core/src/lib/tac.ts:93</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L99">packages/core/src/lib/tac.ts:99</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -187,6 +187,10 @@ callbacks, and coordinates between memory, conversations, and LLM integrations.<
 <section class="tsd-index-section">
 <h3 class="tsd-index-heading tsd-anchor-link" id="properties">Properties<a href="#properties" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-index-list"><a href="#logger" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>logger</span></a>
+</div></section>
+<section class="tsd-index-section">
+<h3 class="tsd-index-heading tsd-anchor-link" id="accessors">Accessors<a href="#accessors" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<div class="tsd-index-list"><a href="#lastactiveat" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>last<wbr/>Active<wbr/>At</span></a>
 </div></section>
 <section class="tsd-index-section">
 <h3 class="tsd-index-heading tsd-anchor-link" id="methods">Methods<a href="#methods" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
@@ -205,6 +209,8 @@ callbacks, and coordinates between memory, conversations, and LLM integrations.<
 <a href="#processcintelevent" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>process<wbr/>Cintel<wbr/>Event</span></a>
 <a href="#retrievememory" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>retrieve<wbr/>Memory</span></a>
 <a href="#fetchprofile" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>fetch<wbr/>Profile</span></a>
+<a href="#trackactivity" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>track<wbr/>Activity</span></a>
+<a href="#isidle" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>is<wbr/>Idle</span></a>
 <a href="#shutdown" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>shutdown</span></a>
 </div></section></div></details></section></section>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -214,7 +220,23 @@ callbacks, and coordinates between memory, conversations, and LLM integrations.<
 <h3 class="tsd-anchor-link" id="logger"><code class="tsd-tag">Readonly</code><span>logger</span><a href="#logger" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">logger</span><span class="tsd-signature-symbol">:</span> <a href="../types/Logger.html" class="tsd-signature-type tsd-kind-type-alias">Logger</a></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L97">core/src/lib/tac.ts:97</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L103">packages/core/src/lib/tac.ts:103</a></li></ul></aside></section></section></details>
+<details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Accessors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
+<h2 class="tsd-anchor-link" id="accessors-1">Accessors<a href="#accessors-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
+<section>
+<section class="tsd-panel tsd-member">
+<h3 class="tsd-anchor-link" id="lastactiveat"><span>last<wbr/>Active<wbr/>At</span><a href="#lastactiveat" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<ul class="tsd-signatures">
+<li>
+<div class="tsd-signature" id="lastactiveatlastactiveat"><span class="tsd-signature-keyword">get</span> <span class="tsd-kind-get-signature">lastActiveAt</span><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span></div>
+<div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>When this TAC was last active, in <code>performance.now()</code> milliseconds (a
+monotonic clock, not epoch time): now while it is busy, otherwise when its
+last activity ended (or when it was created).</p>
+</div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">number</span></h4><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L935">packages/core/src/lib/tac.ts:935</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -230,7 +252,7 @@ callbacks, and coordinates between memory, conversations, and LLM integrations.<
 <li><span><span class="tsd-kind-parameter">options</span>: <a href="../interfaces/TACOptions.html" class="tsd-signature-type tsd-kind-interface">TACOptions</a><span class="tsd-signature-symbol"> = {}</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><a href="" class="tsd-signature-type tsd-kind-class">TAC</a><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L142">core/src/lib/tac.ts:142</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L156">packages/core/src/lib/tac.ts:156</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="registerchannel"><span>register<wbr/>Channel</span><a href="#registerchannel" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -250,9 +272,13 @@ same instance again is a no-op.</p>
 <h4 class="tsd-parameters-title">Parameters</h4>
 <ul class="tsd-parameter-list">
 <li><span><span class="tsd-kind-parameter">channel</span>: <a href="BaseChannel.html" class="tsd-signature-type tsd-kind-class">BaseChannel</a></span></li></ul></div>
-<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4>
+<div class="tsd-comment tsd-typography">
+<div class="tsd-tag-throws">
+<h4 class="tsd-anchor-link" id="throws">Throws<a href="#throws" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p>Error if the channel was built for another TAC.</p>
+</div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L205">core/src/lib/tac.ts:205</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L221">packages/core/src/lib/tac.ts:221</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="onmessageready"><span>on<wbr/>Message<wbr/>Ready</span><a href="#onmessageready" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -268,7 +294,7 @@ Return a string to auto-send, or null/void for manual handling.</p>
 <li><span><span class="tsd-kind-parameter">callback</span>: <a href="../types/MessageReadyCallback.html" class="tsd-signature-type tsd-kind-type-alias">MessageReadyCallback</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L460">core/src/lib/tac.ts:460</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L497">packages/core/src/lib/tac.ts:497</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="oninterrupt"><span>on<wbr/>Interrupt</span><a href="#oninterrupt" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -295,7 +321,7 @@ not rethrown.</p>
 
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L484">core/src/lib/tac.ts:484</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L521">packages/core/src/lib/tac.ts:521</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="onconversationended"><span>on<wbr/>Conversation<wbr/>Ended</span><a href="#onconversationended" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -320,7 +346,7 @@ state (transcript, <code>metadata</code>), use <code>VoiceChannel.onCallEnded</c
 <li><span><span class="tsd-kind-parameter">callback</span>: <a href="../types/ConversationEndedCallback.html" class="tsd-signature-type tsd-kind-type-alias">ConversationEndedCallback</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L503">core/src/lib/tac.ts:503</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L540">packages/core/src/lib/tac.ts:540</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="getchannel"><span>get<wbr/>Channel</span><a href="#getchannel" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -339,7 +365,7 @@ state (transcript, <code>metadata</code>), use <code>VoiceChannel.onCallEnded</c
 <li><span><span class="tsd-kind-parameter">channelType</span>: <span class="tsd-signature-type">&quot;sms&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;voice&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;chat&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;rcs&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;whatsapp&quot;</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a class="tsd-signature-type tsd-kind-type-parameter" href="#getchannelt">T</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L592">core/src/lib/tac.ts:592</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L660">packages/core/src/lib/tac.ts:660</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="getconfig"><span>get<wbr/>Config</span><a href="#getconfig" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -350,7 +376,7 @@ state (transcript, <code>metadata</code>), use <code>VoiceChannel.onCallEnded</c
 </div>
 <h4 class="tsd-returns-title">Returns <a href="TACConfig.html" class="tsd-signature-type tsd-kind-class">TACConfig</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L599">core/src/lib/tac.ts:599</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L667">packages/core/src/lib/tac.ts:667</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="getmemoryclient"><span>get<wbr/>Memory<wbr/>Client</span><a href="#getmemoryclient" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -362,7 +388,7 @@ Returns null in voice-only mode.</p>
 </div>
 <h4 class="tsd-returns-title">Returns <a href="MemoryClient.html" class="tsd-signature-type tsd-kind-class">MemoryClient</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L607">core/src/lib/tac.ts:607</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L675">packages/core/src/lib/tac.ts:675</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="getmemorystoreid"><span>get<wbr/>Memory<wbr/>Store<wbr/>Id</span><a href="#getmemorystoreid" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -374,7 +400,7 @@ Returns undefined in voice-only mode.</p>
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L615">core/src/lib/tac.ts:615</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L683">packages/core/src/lib/tac.ts:683</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="getknowledgeclient"><span>get<wbr/>Knowledge<wbr/>Client</span><a href="#getknowledgeclient" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -386,7 +412,7 @@ Returns null in voice-only mode.</p>
 </div>
 <h4 class="tsd-returns-title">Returns <a href="KnowledgeClient.html" class="tsd-signature-type tsd-kind-class">KnowledgeClient</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L623">core/src/lib/tac.ts:623</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L691">packages/core/src/lib/tac.ts:691</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="getconversationclient"><span>get<wbr/>Conversation<wbr/>Client</span><a href="#getconversationclient" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -398,7 +424,7 @@ Returns null in voice-only mode.</p>
 </div>
 <h4 class="tsd-returns-title">Returns <a href="ConversationClient.html" class="tsd-signature-type tsd-kind-class">ConversationClient</a> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L631">core/src/lib/tac.ts:631</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L699">packages/core/src/lib/tac.ts:699</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="iscintelenabled"><span>is<wbr/>Cintel<wbr/>Enabled</span><a href="#iscintelenabled" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -410,7 +436,7 @@ Returns null in voice-only mode.</p>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">boolean</span></h4><p>true if CI processor is initialized, false otherwise</p>
 <aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L640">core/src/lib/tac.ts:640</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L708">packages/core/src/lib/tac.ts:708</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="processcintelevent"><span>process<wbr/>Cintel<wbr/>Event</span><a href="#processcintelevent" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -429,10 +455,10 @@ Returns null in voice-only mode.</p>
 
 <div class="tsd-comment tsd-typography">
 <div class="tsd-tag-throws">
-<h4 class="tsd-anchor-link" id="throws">Throws<a href="#throws" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p>Error if CI processor is not initialized</p>
+<h4 class="tsd-anchor-link" id="throws-1">Throws<a href="#throws-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h4><p>Error if CI processor is not initialized</p>
 </div></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L651">core/src/lib/tac.ts:651</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L719">packages/core/src/lib/tac.ts:719</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="retrievememory"><span>retrieve<wbr/>Memory</span><a href="#retrievememory" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -518,7 +544,7 @@ per-turn topic (e.g. <code>&quot;once&quot;</code> mode's cache-priming fetch).<
 </ul>
 <aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L683">core/src/lib/tac.ts:683</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L751">packages/core/src/lib/tac.ts:751</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="fetchprofile"><span>fetch<wbr/>Profile</span><a href="#fetchprofile" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -536,7 +562,33 @@ per-turn topic (e.g. <code>&quot;once&quot;</code> mode's cache-priming fetch).<
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><br/>    <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">id</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">createdAt</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">traits</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Record</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span> <span class="tsd-signature-symbol">}</span><br/>    <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">&gt;</span></h4><p>Promise containing profile response or undefined if not available</p>
 <aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L813">core/src/lib/tac.ts:813</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L881">packages/core/src/lib/tac.ts:881</a></li></ul></aside></div></li></ul></section>
+<section class="tsd-panel tsd-member">
+<h3 class="tsd-anchor-link" id="trackactivity"><span>track<wbr/>Activity</span><a href="#trackactivity" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<ul class="tsd-signatures">
+<li class="">
+<div class="tsd-signature tsd-anchor-link" id="trackactivity-1"><span class="tsd-kind-call-signature">trackActivity</span><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">()</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><a href="#trackactivity-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>Mark work in progress on this TAC: a request being handled or a live
+WebSocket. Call the returned function when it ends (extra calls are
+ignored). <code>TACServer</code> does this for every request and connection it
+serves, so the instance cache never evicts a TAC in use. Call it yourself
+only for work you run outside <code>TACServer</code>.</p>
+</div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-symbol">()</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L909">packages/core/src/lib/tac.ts:909</a></li></ul></aside></div></li></ul></section>
+<section class="tsd-panel tsd-member">
+<h3 class="tsd-anchor-link" id="isidle"><span>is<wbr/>Idle</span><a href="#isidle" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<ul class="tsd-signatures">
+<li class="">
+<div class="tsd-signature tsd-anchor-link" id="isidle-1"><span class="tsd-kind-call-signature">isIdle</span><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><a href="#isidle-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>Whether no activity is open on this TAC (see <a href="#trackactivity" class="tsd-kind-method">trackActivity</a>).</p>
+</div>
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">boolean</span></h4><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L926">packages/core/src/lib/tac.ts:926</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="shutdown"><span>shutdown</span><a href="#shutdown" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -547,7 +599,7 @@ per-turn topic (e.g. <code>&quot;once&quot;</code> mode's cache-priming fetch).<
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/core/src/lib/tac.ts#L837">core/src/lib/tac.ts:837</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/core/src/lib/tac.ts#L952">packages/core/src/lib/tac.ts:952</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-ext-version-select"><label class="settings-label" for="plugin-versions-select">Version</label><select id="plugin-versions-select" name="versions"></select></div>
@@ -565,8 +617,10 @@ per-turn topic (e.g. <code>&quot;once&quot;</code> mode's cache-priming fetch).<
 <div class="tsd-accordion-details">
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Properties</summary>
 <div><a href="#logger"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>logger</span></a></div></details>
+<details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Accessors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Accessors</summary>
+<div><a href="#lastactiveat"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>last<wbr/>Active<wbr/>At</span></a></div></details>
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Methods</summary>
-<div><a href="#create"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>create</span></a><a href="#registerchannel"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>register<wbr/>Channel</span></a><a href="#onmessageready"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>on<wbr/>Message<wbr/>Ready</span></a><a href="#oninterrupt"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>on<wbr/>Interrupt</span></a><a href="#onconversationended"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>on<wbr/>Conversation<wbr/>Ended</span></a><a href="#getchannel"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Channel</span></a><a href="#getconfig"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Config</span></a><a href="#getmemoryclient"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Memory<wbr/>Client</span></a><a href="#getmemorystoreid"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Memory<wbr/>Store<wbr/>Id</span></a><a href="#getknowledgeclient"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Knowledge<wbr/>Client</span></a><a href="#getconversationclient"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Conversation<wbr/>Client</span></a><a href="#iscintelenabled"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>is<wbr/>Cintel<wbr/>Enabled</span></a><a href="#processcintelevent"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>process<wbr/>Cintel<wbr/>Event</span></a><a href="#retrievememory"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>retrieve<wbr/>Memory</span></a><a href="#fetchprofile"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>fetch<wbr/>Profile</span></a><a href="#shutdown"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>shutdown</span></a></div></details></div></details></div>
+<div><a href="#create"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>create</span></a><a href="#registerchannel"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>register<wbr/>Channel</span></a><a href="#onmessageready"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>on<wbr/>Message<wbr/>Ready</span></a><a href="#oninterrupt"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>on<wbr/>Interrupt</span></a><a href="#onconversationended"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>on<wbr/>Conversation<wbr/>Ended</span></a><a href="#getchannel"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Channel</span></a><a href="#getconfig"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Config</span></a><a href="#getmemoryclient"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Memory<wbr/>Client</span></a><a href="#getmemorystoreid"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Memory<wbr/>Store<wbr/>Id</span></a><a href="#getknowledgeclient"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Knowledge<wbr/>Client</span></a><a href="#getconversationclient"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Conversation<wbr/>Client</span></a><a href="#iscintelenabled"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>is<wbr/>Cintel<wbr/>Enabled</span></a><a href="#processcintelevent"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>process<wbr/>Cintel<wbr/>Event</span></a><a href="#retrievememory"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>retrieve<wbr/>Memory</span></a><a href="#fetchprofile"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>fetch<wbr/>Profile</span></a><a href="#trackactivity"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>track<wbr/>Activity</span></a><a href="#isidle"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>is<wbr/>Idle</span></a><a href="#shutdown"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>shutdown</span></a></div></details></div></details></div>
 <div class="site-menu">
 <nav id="tsd-sidebar-links" class="tsd-navigation"><a href="https://github.com/twilio/twilio-agent-connect-typescript" class="tsd-nav-link">GitHub</a><a href="https://www.twilio.com/docs/conversations/agent-connect" class="tsd-nav-link">Twilio Docs</a></nav>
 <nav class="tsd-navigation"><a href="../modules.html">Twilio Agent Connect (TypeScript)</a>

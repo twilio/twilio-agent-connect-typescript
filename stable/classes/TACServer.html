@@ -192,7 +192,7 @@ const server = new TACServer(tac, { fastifyInstance: app });</p>
 <p>await server.start();</p>
 </div></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/server/src/lib/server.ts#L126">server/src/lib/server.ts:126</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/server/src/lib/server.ts#L261">packages/server/src/lib/server.ts:261</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -220,14 +220,34 @@ const server = new TACServer(tac, { fastifyInstance: app });</p>
 <li class="">
 <div class="tsd-signature tsd-anchor-link" id="constructortacserver"><span class="tsd-signature-keyword">new</span> <span class="tsd-kind-constructor-signature">TACServer</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">tac</span><span class="tsd-signature-symbol">:</span> <a href="TAC.html" class="tsd-signature-type tsd-kind-class">TAC</a><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">config</span><span class="tsd-signature-symbol">?:</span> <a href="../interfaces/TACServerConfig.html" class="tsd-signature-type tsd-kind-interface">TACServerConfig</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <a href="" class="tsd-signature-type tsd-kind-class">TACServer</a><a href="#constructortacserver" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>Single-tenant: serve one TAC.</p>
+</div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
 <ul class="tsd-parameter-list">
 <li><span><span class="tsd-kind-parameter">tac</span>: <a href="TAC.html" class="tsd-signature-type tsd-kind-class">TAC</a></span></li>
-<li><span><span class="tsd-kind-parameter">config</span>: <a href="../interfaces/TACServerConfig.html" class="tsd-signature-type tsd-kind-interface">TACServerConfig</a><span class="tsd-signature-symbol"> = {}</span></span></li></ul></div>
+<li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">config</span>: <a href="../interfaces/TACServerConfig.html" class="tsd-signature-type tsd-kind-interface">TACServerConfig</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="" class="tsd-signature-type tsd-kind-class">TACServer</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/server/src/lib/server.ts#L139">server/src/lib/server.ts:139</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/server/src/lib/server.ts#L288">packages/server/src/lib/server.ts:288</a></li></ul></aside></div></li>
+<li class="">
+<div class="tsd-signature tsd-anchor-link" id="constructortacserver-1"><span class="tsd-signature-keyword">new</span> <span class="tsd-kind-constructor-signature">TACServer</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">config</span><span class="tsd-signature-symbol">:</span> <a href="../interfaces/MultiTenantTACServerConfig.html" class="tsd-signature-type tsd-kind-interface">MultiTenantTACServerConfig</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <a href="" class="tsd-signature-type tsd-kind-class">TACServer</a><a href="#constructortacserver-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
+<div class="tsd-description">
+<div class="tsd-comment tsd-typography"><p>Multi-tenant: serve every tenant from one set of webhook URLs, choosing
+each request's TAC by its Account SID. See <a href="../interfaces/MultiTenantTACServerConfig.html" class="tsd-kind-interface">MultiTenantTACServerConfig</a>.</p>
+<p>Each request's Account SID comes from the <code>accountSid</code> query parameter
+on URLs TAC minted, otherwise from the body (<code>AccountSid</code> on form posts,
+<code>data.accountId</code> on Conversation Orchestrator webhooks, <code>accountId</code> on
+Conversation Intelligence webhooks). The signature is checked with that
+tenant's auth token before any handler runs.</p>
+</div>
+<div class="tsd-parameters">
+<h4 class="tsd-parameters-title">Parameters</h4>
+<ul class="tsd-parameter-list">
+<li><span><span class="tsd-kind-parameter">config</span>: <a href="../interfaces/MultiTenantTACServerConfig.html" class="tsd-signature-type tsd-kind-interface">MultiTenantTACServerConfig</a></span></li></ul></div>
+<h4 class="tsd-returns-title">Returns <a href="" class="tsd-signature-type tsd-kind-class">TACServer</a></h4><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/server/src/lib/server.ts#L299">packages/server/src/lib/server.ts:299</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="properties-1">Properties<a href="#properties-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -235,7 +255,7 @@ const server = new TACServer(tac, { fastifyInstance: app });</p>
 <h3 class="tsd-anchor-link" id="fastify"><code class="tsd-tag">Readonly</code><span>fastify</span><a href="#fastify" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">fastify</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">FastifyInstance</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/server/src/lib/server.ts#L127">server/src/lib/server.ts:127</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/server/src/lib/server.ts#L262">packages/server/src/lib/server.ts:262</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -249,7 +269,7 @@ const server = new TACServer(tac, { fastifyInstance: app });</p>
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/server/src/lib/server.ts#L556">server/src/lib/server.ts:556</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/server/src/lib/server.ts#L1098">packages/server/src/lib/server.ts:1098</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="stop"><span>stop</span><a href="#stop" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -260,7 +280,7 @@ const server = new TACServer(tac, { fastifyInstance: app });</p>
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">Promise</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">&gt;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/d00be3b2895276e76a5e23afd324bc68000626d9/packages/server/src/lib/server.ts#L682">server/src/lib/server.ts:682</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/twilio/twilio-agent-connect-typescript/blob/df4e285cfd990a81cc6c7f80f0fb4be1a27a3d1b/packages/server/src/lib/server.ts#L1245">packages/server/src/lib/server.ts:1245</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-ext-version-select"><label class="settings-label" for="plugin-versions-select">Version</label><select id="plugin-versions-select" name="versions"></select></div>
