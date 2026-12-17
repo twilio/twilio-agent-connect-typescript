@@ -99,6 +99,29 @@ describe('TACServer Webhook Validation', () => {
     expect(body.error).toBe('Invalid webhook signature');
   });
 
+  it.each([
+    'From=%2B15555550100&From=%2B15555550100',
+    'From=%2B15555550199&From=%2B15555550100',
+    'From=%2B15555550100&From=',
+  ])('should reject a form body that repeats a parameter (%s)', async body => {
+    mockValidateRequest.mockReturnValue(true);
+    server = new TACServer(tac, { development: true, port: currentPort });
+    await server.start();
+
+    const response = await fetch(`http://localhost:${currentPort}/twiml`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Twilio-Signature': 'valid-signature',
+      },
+      body,
+    });
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: 'Invalid webhook signature' });
+    expect(mockValidateRequest).not.toHaveBeenCalled();
+  });
+
   it('should accept requests with valid signature', async () => {
     mockValidateRequest.mockReturnValue(true);
 
@@ -1497,6 +1520,24 @@ describe('TACServer WebSocket signature validation', () => {
     expect((await handshakeStatus(ws)).status).toBe(403);
     expect(mockValidateRequest).not.toHaveBeenCalled();
   });
+
+  it.each(['a=1&a=1', 'a=2&a=1', 'a=&a=1'])(
+    'should refuse a repeated query parameter without checking the signature (%s)',
+    async query => {
+      mockValidateRequest.mockReturnValue(true);
+      server = new TACServer(tac, { development: true, port: currentPort });
+      await server.start();
+
+      const ws = new WebSocket(`ws://localhost:${currentPort}/ws?${query}`, {
+        headers: { 'x-twilio-signature': 'valid-signature' },
+      });
+      expect(await handshakeStatus(ws)).toEqual({
+        status: 403,
+        body: { error: 'Invalid webhook signature' },
+      });
+      expect(mockValidateRequest).not.toHaveBeenCalled();
+    }
+  );
 
   it('should log and refuse with 500 when the signature check throws', async () => {
     mockValidateRequest.mockImplementation(() => {

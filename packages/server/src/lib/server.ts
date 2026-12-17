@@ -225,6 +225,26 @@ function stripTrailingSlash(path: string): string {
 /** What the voice channel's webhook handlers hand back for a reply. */
 type CallEventResult = { status: number; content: string; contentType: string };
 
+/**
+ * Whether a parsed form names any parameter more than once.
+ *
+ * A repeated name has several values, and the signature check and the code
+ * that reads the form can each pick a different one, so such a request is
+ * refused rather than validated. Twilio does not repeat parameters in the
+ * webhooks TAC receives. The form parser gives a repeated name an array.
+ */
+function formRepeatsKey(form: unknown): boolean {
+  return typeof form === 'object' && form !== null && Object.values(form).some(Array.isArray);
+}
+
+/** Whether a request URL's query names any parameter more than once; see `formRepeatsKey`. */
+function queryRepeatsKey(url: string): boolean {
+  const start = url.indexOf('?');
+  if (start === -1) return false;
+  const names = [...new URLSearchParams(url.slice(start + 1)).keys()];
+  return new Set(names).size !== names.length;
+}
+
 /** A request URL's path, without the query and percent-decoded where possible. */
 function requestPath(url: string): string {
   const path = url.split('?')[0] ?? '';
@@ -515,6 +535,7 @@ export class TACServer {
           twilio.validateRequestWithBody(authToken, signature, url, rawBody)
         );
       }
+      if (formRepeatsKey(request.body)) return false;
       const params = (request.body as Record<string, string>) || {};
       return twilio.validateRequest(authToken, signature, url, params);
     } catch {
@@ -664,6 +685,14 @@ export class TACServer {
       await reply
         .code(resolved.status)
         .send(resolved.status === 403 ? FORBIDDEN_BODY : { error: resolved.reason });
+      return;
+    }
+    if (
+      formRepeatsKey(request.body) &&
+      (request as FastifyRequest & { rawBody?: string }).rawBody === undefined
+    ) {
+      this.fastify.log.warn({ path: requestPath(request.url) }, 'Repeated form parameter');
+      await reply.code(403).send(FORBIDDEN_BODY);
       return;
     }
     const { accountSid } = resolved;
@@ -818,6 +847,10 @@ export class TACServer {
         this.fastify.log.warn('WebSocket connection rejected: missing signature');
         return 403;
       }
+      if (queryRepeatsKey(request.url)) {
+        this.fastify.log.warn('WebSocket connection rejected: repeated query parameter');
+        return 403;
+      }
       const { tac, voiceChannel } = this.single;
       if (!this.isValidWebSocketSignature(request, host, tac.getConfig().authToken, false)) {
         this.fastify.log.warn(
@@ -837,6 +870,13 @@ export class TACServer {
     const accountSid = typeof query?.accountSid === 'string' ? query.accountSid : undefined;
     if (!accountSid || !ACCOUNT_SID_PATTERN.test(accountSid)) {
       this.fastify.log.warn('WebSocket connection rejected: missing or invalid accountSid');
+      return 403;
+    }
+    if (queryRepeatsKey(request.url)) {
+      this.fastify.log.warn(
+        { accountSid },
+        'WebSocket connection rejected: repeated query parameter'
+      );
       return 403;
     }
     if (!request.headers['x-twilio-signature']) {
