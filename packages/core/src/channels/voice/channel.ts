@@ -743,8 +743,7 @@ export class VoiceChannel extends BaseChannel {
     // With a CO conversation behind the call, CO's PARTICIPANT_ADDED reports
     // the start instead — see trackConversationStarted.
     if (!this.provider.conversationClosedByOrchestrator) {
-      trackEvent('Conversation Started', {
-        account_sid: this.config.accountSid,
+      trackEvent('Conversation Started', this.config, {
         channel: this.channelType,
         conversation_id: conversationId,
         has_profile_id: !!profileId,
@@ -797,8 +796,7 @@ export class VoiceChannel extends BaseChannel {
       await this.triggerConversationEnded(session);
       // Only when no CO conversation sits behind the call (relay-only, Media
       // Streams): otherwise CO's CLOSED reports the end, with CO's duration.
-      trackEvent('Conversation Ended', {
-        account_sid: this.config.accountSid,
+      trackEvent('Conversation Ended', this.config, {
         channel: this.channelType,
         conversation_id: conversationId,
         duration_ms: durationMs,
@@ -1057,8 +1055,7 @@ export class VoiceChannel extends BaseChannel {
     // Socket-open half of the Websocket Connected/Disconnected pair. Tracked
     // here rather than in a provider so every transport is covered; no
     // conversation identifier exists yet at this point.
-    trackEvent('Websocket Connected', {
-      account_sid: this.config.accountSid,
+    trackEvent('Websocket Connected', this.config, {
       channel: 'voice',
       provider: this.provider.providerId,
       orchestrator_enabled: this.config.isOrchestratorEnabled(),
@@ -1088,8 +1085,7 @@ export class VoiceChannel extends BaseChannel {
         ? conversationIdOrSession
         : (conversationIdOrSession.conversationId as ConversationId);
     await this.provider.sendResponse(conversationId, message, metadata);
-    trackEvent('Response Sent', {
-      account_sid: this.config.accountSid,
+    trackEvent('Response Sent', this.config, {
       channel: 'voice',
       conversation_id: conversationId,
       response_type: 'full',
@@ -1121,8 +1117,7 @@ export class VoiceChannel extends BaseChannel {
     // Empty means nothing reached the caller — an immediate abort, say — so
     // there is no response to report.
     if (fullResponse) {
-      trackEvent('Response Sent', {
-        account_sid: this.config.accountSid,
+      trackEvent('Response Sent', this.config, {
         channel: 'voice',
         conversation_id: conversationId,
         response_type: 'streaming',

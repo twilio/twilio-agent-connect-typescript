@@ -232,8 +232,7 @@ export abstract class MessagingChannel extends BaseChannel {
    * it a template method would break subclasses defined outside this package.
    */
   protected trackResponseSent(conversationId: ConversationId): void {
-    trackEvent('Response Sent', {
-      account_sid: this.config.accountSid,
+    trackEvent('Response Sent', this.config, {
       channel: this.channelType,
       conversation_id: conversationId,
       response_type: 'full',
@@ -781,8 +780,7 @@ export abstract class MessagingChannel extends BaseChannel {
       });
     }
 
-    trackEvent('Message Received', {
-      account_sid: this.config.accountSid,
+    trackEvent('Message Received', this.config, {
       channel: this.channelType,
       conversation_id: conversationId,
     });
