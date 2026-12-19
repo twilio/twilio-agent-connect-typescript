@@ -593,6 +593,23 @@ describe('TACServer multi-tenant mode', () => {
       expect(getTAC).not.toHaveBeenCalled();
     });
 
+    it('returns 403 for a signed form body that repeats a parameter, before the lookup', async () => {
+      await start();
+      const path = '/twilio/call-events/status';
+      const params = { AccountSid: A, CallSid: 'CA1' };
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'X-Twilio-Signature': signForm(token(A), `https://localhost:${port}${path}`, params),
+        },
+        body: `${new URLSearchParams(params).toString()}&CallSid=CA1`,
+      });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: 'Invalid webhook signature' });
+      expect(getTAC).not.toHaveBeenCalled();
+    });
+
     it('returns 400 for an Account SID with a trailing newline', async () => {
       await start();
       const res = await postForm(
@@ -1066,6 +1083,18 @@ describe('TACServer multi-tenant mode', () => {
       const ws = new WebSocket(wsUrl(query), { headers: { 'x-twilio-signature': signature() } });
       const refused = await handshakeStatus(ws);
       expect(refused).toEqual({ status: 403, body: { error: 'Invalid webhook signature' } });
+    });
+
+    it('refuses a repeated query parameter with 403 without calling getTAC', async () => {
+      await start();
+      const ws = new WebSocket(wsUrl(`?accountSid=${A}&a=1&a=1`), {
+        headers: { 'x-twilio-signature': signWs(token(A), { accountSid: A, a: '1' }) },
+      });
+      expect(await handshakeStatus(ws)).toEqual({
+        status: 403,
+        body: { error: 'Invalid webhook signature' },
+      });
+      expect(getTAC).not.toHaveBeenCalled();
     });
 
     it('refuses a missing signature with 403 without calling getTAC', async () => {
