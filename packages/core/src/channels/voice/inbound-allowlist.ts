@@ -34,7 +34,7 @@ export function isUnconfiguredDialedNumber(
  * @param phoneNumbers - The configured inbound allowlist (`TACConfig.phoneNumbers`).
  * @returns The `<Reject/>` TwiML string, or `undefined` if the call is allowed.
  */
-export function rejectUnconfiguredInboundCall(
+export function rejectIfUnconfiguredCall(
   request: Pick<TwiMLRequest, 'to'>,
   phoneNumbers: readonly string[]
 ): string | undefined {

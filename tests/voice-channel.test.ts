@@ -4,7 +4,7 @@ import { assertNoResidualState } from './helpers/voice-invariants';
 import {
   ConversationRelayProvider,
   VoiceChannel,
-  rejectUnconfiguredInboundCall,
+  rejectIfUnconfiguredCall,
   TAC,
   TACConfig,
   ConversationSession,
@@ -462,27 +462,27 @@ describe('VoiceChannel', () => {
       );
     });
 
-    describe('rejectUnconfiguredInboundCall', () => {
+    describe('rejectIfUnconfiguredCall', () => {
       const numbers = ['+15551234567', '+15555555550'];
 
       it('returns <Reject/> TwiML for a number outside the list, without a TAC instance', () => {
-        const twiml = rejectUnconfiguredInboundCall({ to: '+15555555551' }, numbers);
+        const twiml = rejectIfUnconfiguredCall({ to: '+15555555551' }, numbers);
         expect(twiml).toContain('<Reject/>');
       });
 
       it('returns undefined for a configured number', () => {
-        expect(rejectUnconfiguredInboundCall({ to: '+15555555550' }, numbers)).toBeUndefined();
+        expect(rejectIfUnconfiguredCall({ to: '+15555555550' }, numbers)).toBeUndefined();
       });
 
       it.each(['sip:agent@example.sip.twilio.com', 'client:agent', 'SIP:agent@example.com'])(
         'returns undefined for a %s call',
         to => {
-          expect(rejectUnconfiguredInboundCall({ to }, numbers)).toBeUndefined();
+          expect(rejectIfUnconfiguredCall({ to }, numbers)).toBeUndefined();
         }
       );
 
       it('returns undefined when the request has no dialed number', () => {
-        expect(rejectUnconfiguredInboundCall({}, numbers)).toBeUndefined();
+        expect(rejectIfUnconfiguredCall({}, numbers)).toBeUndefined();
       });
     });
 

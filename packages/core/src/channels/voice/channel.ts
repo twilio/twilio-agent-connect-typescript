@@ -39,7 +39,7 @@ import { ConversationRelayProvider } from './conversation-relay/provider';
 import type { StreamTask } from './conversation-relay/provider';
 import type { VoiceProvider } from './provider';
 import { VoiceProviderConfig } from './provider';
-import { rejectUnconfiguredInboundCall } from './inbound-allowlist';
+import { rejectIfUnconfiguredCall } from './inbound-allowlist';
 import { elapsedMs, parseIso8601 } from '../../util/timestamps';
 import { errorLogFields } from '../../util/error-log-fields';
 import { maskAddress } from '../../util/log-redaction';
@@ -1167,7 +1167,7 @@ export class VoiceChannel extends BaseChannel {
         'handleIncomingCall called without twimlRequest; inbound number allowlist check skipped (required in 3.0)'
       );
     } else {
-      const rejection = rejectUnconfiguredInboundCall(twimlRequest, this.config.phoneNumbers);
+      const rejection = rejectIfUnconfiguredCall(twimlRequest, this.config.phoneNumbers);
       if (rejection !== undefined) {
         this.reportRejectedCall(twimlRequest);
         return rejection;
