@@ -11,6 +11,7 @@ export type {
 } from './channel';
 
 export { VoiceProvider, VoiceProviderConfig } from './provider';
+export { rejectIfUnconfiguredCall } from './inbound-allowlist';
 
 export { ConversationRelayProvider, ConversationRelayProviderConfig } from './conversation-relay';
 export type {

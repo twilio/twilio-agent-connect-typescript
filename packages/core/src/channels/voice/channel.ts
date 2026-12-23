@@ -38,7 +38,8 @@ import type { ConversationRelayProviderConfigOptions } from './conversation-rela
 import { ConversationRelayProvider } from './conversation-relay/provider';
 import type { StreamTask } from './conversation-relay/provider';
 import type { VoiceProvider } from './provider';
-import { VoiceProviderConfig, isUnconfiguredDialedNumber } from './provider';
+import { VoiceProviderConfig } from './provider';
+import { rejectIfUnconfiguredCall } from './inbound-allowlist';
 import { elapsedMs, parseIso8601 } from '../../util/timestamps';
 import { errorLogFields } from '../../util/error-log-fields';
 import { maskAddress } from '../../util/log-redaction';
@@ -1151,19 +1152,31 @@ export class VoiceChannel extends BaseChannel {
    * `dropped_inbound`, as messaging does for an unconfigured recipient. SIP
    * (`sip:`) and Twilio Client (`client:`) calls are not checked.
    *
+   * Without `twimlRequest` the allowlist check, the {@link onInboundCallTwiml}
+   * customizer and conversation pre-creation are all skipped, and a warning is
+   * logged. `twimlRequest` will be required in 3.0.
+   *
    * @returns TwiML XML string for call connection.
    */
   public async handleIncomingCall(
     twimlRequest?: TwiMLRequest,
     options?: { hostTwimlOptions?: VoiceTwiMLOptionsConversationRelay }
   ): Promise<string> {
-    if (twimlRequest && isUnconfiguredDialedNumber(twimlRequest.to, this.config.phoneNumbers)) {
-      return this.rejectUnconfiguredCall(twimlRequest);
+    if (!twimlRequest) {
+      this.logger.warn(
+        'handleIncomingCall called without twimlRequest; inbound number allowlist check skipped (required in 3.0)'
+      );
+    } else {
+      const rejection = rejectIfUnconfiguredCall(twimlRequest, this.config.phoneNumbers);
+      if (rejection !== undefined) {
+        this.reportRejectedCall(twimlRequest);
+        return rejection;
+      }
     }
     return this.provider.handleIncomingCall(twimlRequest, options);
   }
 
-  private rejectUnconfiguredCall(twimlRequest: TwiMLRequest): string {
+  private reportRejectedCall(twimlRequest: TwiMLRequest): void {
     const error = new Error(
       'Inbound call to a number not in the configured phoneNumbers; rejected'
     );
@@ -1176,9 +1189,6 @@ export class VoiceChannel extends BaseChannel {
       dropped_inbound: true,
       dialed,
     });
-    const response = new Twilio.twiml.VoiceResponse();
-    response.reject();
-    return response.toString();
   }
 
   // =========================================================================

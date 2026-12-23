@@ -4,6 +4,7 @@ import { assertNoResidualState } from './helpers/voice-invariants';
 import {
   ConversationRelayProvider,
   VoiceChannel,
+  rejectIfUnconfiguredCall,
   TAC,
   TACConfig,
   ConversationSession,
@@ -356,6 +357,64 @@ describe('VoiceChannel', () => {
         expect(JSON.stringify(errors[0]!.context)).not.toContain('+15555555551');
       });
 
+      it('reports the rejection with the shared error shape and a masked dialed number', async () => {
+        const tac = await createTestTAC(getVoiceConfig());
+        const voiceChannel = new VoiceChannel(tac);
+        const errors = captureErrors(voiceChannel);
+
+        await voiceChannel.handleIncomingCall({
+          callSid: 'CA_SHAPE',
+          from: '+15559876543',
+          to: '+15555555551',
+        });
+
+        expect(errors[0]!.error).toBeInstanceOf(Error);
+        expect(errors[0]!.error.name).toBe('UnconfiguredAgentAddressError');
+        expect(errors[0]!.error.message).toBe(
+          'Inbound call to a number not in the configured phoneNumbers; rejected'
+        );
+        expect(Object.keys(errors[0]!.context!).sort()).toEqual([
+          'call_sid',
+          'channel',
+          'dialed',
+          'dropped_inbound',
+        ]);
+        expect(errors[0]!.context!['dialed']).not.toContain('+15555555551');
+        expect(errors[0]!.context!['dialed']).toBeTruthy();
+      });
+
+      it('warns and skips the check when twimlRequest is missing', async () => {
+        const tac = await createTestTAC(getVoiceConfig());
+        const voiceChannel = new VoiceChannel(tac);
+        const warn = vi.spyOn(voiceChannel.getLoggerInternal(), 'warn');
+        const customizer = vi.fn().mockResolvedValue({});
+        voiceChannel.onInboundCallTwiml(customizer);
+
+        const twiml = await voiceChannel.handleIncomingCall();
+
+        expect(twiml).toContain('<ConversationRelay');
+        expect(customizer).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('without twimlRequest'));
+      });
+
+      it('does not warn when twimlRequest is present', async () => {
+        const tac = await createTestTAC(getVoiceConfig());
+        vi.spyOn(tac.getConversationClient()!, 'createOrReuseConversation').mockResolvedValue({
+          conversation: { id: 'conv_nowarn' },
+          reused: false,
+        } as any);
+        const voiceChannel = new VoiceChannel(tac);
+        const warn = vi.spyOn(voiceChannel.getLoggerInternal(), 'warn');
+
+        await voiceChannel.handleIncomingCall({
+          callSid: 'CA_OK',
+          from: '+15559876543',
+          to: '+15551234567',
+        });
+
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('without twimlRequest'));
+      });
+
       it('accepts a call to a non-default configured number', async () => {
         const tac = await createTestTAC({
           ...getVoiceConfig(),
@@ -401,6 +460,30 @@ describe('VoiceChannel', () => {
           expect(errors).toHaveLength(0);
         }
       );
+    });
+
+    describe('rejectIfUnconfiguredCall', () => {
+      const numbers = ['+15551234567', '+15555555550'];
+
+      it('returns <Reject/> TwiML for a number outside the list, without a TAC instance', () => {
+        const twiml = rejectIfUnconfiguredCall({ to: '+15555555551' }, numbers);
+        expect(twiml).toContain('<Reject/>');
+      });
+
+      it('returns undefined for a configured number', () => {
+        expect(rejectIfUnconfiguredCall({ to: '+15555555550' }, numbers)).toBeUndefined();
+      });
+
+      it.each(['sip:agent@example.sip.twilio.com', 'client:agent', 'SIP:agent@example.com'])(
+        'returns undefined for a %s call',
+        to => {
+          expect(rejectIfUnconfiguredCall({ to }, numbers)).toBeUndefined();
+        }
+      );
+
+      it('returns undefined when the request has no dialed number', () => {
+        expect(rejectIfUnconfiguredCall({}, numbers)).toBeUndefined();
+      });
     });
 
     describe('conversation pre-create', () => {
