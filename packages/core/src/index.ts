@@ -71,6 +71,7 @@ export type {
 
 // Voice provider abstraction
 export { VoiceProvider, VoiceProviderConfig } from './channels/voice/provider';
+export { rejectUnconfiguredInboundCall } from './channels/voice/inbound-allowlist';
 
 // ConversationRelay provider — the default VoiceChannel provider
 export {
