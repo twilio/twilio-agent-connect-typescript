@@ -39,6 +39,11 @@ Then open http://localhost:8080 in your browser.
 4. Creates a Conversation Configuration
 5. Returns the service IDs to add to your `.env` file
 
+The configuration has capture rules for SMS and RCS but none for voice. ConversationRelay already
+writes the call transcript to the conversation, and a voice capture rule would make Conversation
+Orchestrator transcribe the call a second time, duplicating every entry. Don't add one when you
+use ConversationRelay.
+
 ## Configuration
 
 | Variable | Default | Purpose |

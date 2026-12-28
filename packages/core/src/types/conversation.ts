@@ -13,6 +13,7 @@ export const ParticipantAddressTypeSchema = z.enum([
   'EMAIL',
   'WHATSAPP',
   'CHAT',
+  'VIDEO',
   'API',
   'SYSTEM',
 ]);
@@ -338,7 +339,7 @@ export const ConversationParticipantSchema = z.object({
   id: z.string(),
   conversationId: z.string(),
   accountId: z.string(),
-  name: z.string().optional(),
+  name: z.string().nullish(), // optional and nullable in the Conversations v2 spec
   type: z.enum(['HUMAN_AGENT', 'CUSTOMER', 'AI_AGENT', 'AGENT', 'UNKNOWN']).optional(),
   profileId: z.string().nullable().optional(),
   addresses: z.array(ConversationAddressSchema).default([]),

@@ -135,7 +135,7 @@ tac.onMessageReady(async ({ conversationId, message, memory, session }) => {
   conversationHistory[convId].push({ role: 'user', content: message });
 
   const response = await openai.chat.completions.create({
-    model: 'gpt-4o-mini',
+    model: 'gpt-5.4-mini',
     messages: [
       { role: 'system', content: systemPrompt },
       ...conversationHistory[convId],
@@ -161,6 +161,31 @@ await server.start();
 - Provides conversation memory and user profile in the callback
 
 For configuration details and environment variables, see the [getting started guide](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/README.md).
+
+### Multi-Tenant
+
+To serve several Twilio accounts from one server, give `TACServer` a `getTAC` function instead of a TAC. `createTACInstanceCache` builds one that creates each tenant's TAC on first use and evicts idle ones:
+
+```typescript
+import { createTACInstanceCache, SMSChannel, TACServer } from 'twilio-agent-connect';
+
+const tenants = createTACInstanceCache<Tenant>({
+  getTACConfigurationForAccountSid: async accountSid => {
+    const tenant = await db.tenants.findByAccountSid(accountSid); // your tenant store
+    if (!tenant) return undefined; // not a tenant: the server answers 403
+    return { config: tenant.tacConfig, context: tenant };
+  },
+  configureTACInstance: (tac, accountSid, tenant) => {
+    tac.registerChannel(new SMSChannel(tac));
+    tac.onMessageReady(makeAgent(tenant));
+  },
+});
+
+const server = new TACServer({ getTAC: tenants.getTAC });
+await server.start();
+```
+
+Point every tenant's webhooks at the same server. Each request is matched to its tenant by Account SID and validated with that tenant's auth token. Rate-limit unknown or abusive traffic in a gateway in front of the server.
 
 ## How It Works
 
@@ -190,9 +215,9 @@ TAC_ANALYTICS_DISABLED=true
 
 ## Logging
 
-TAC logs with [Pino](https://getpino.io/) and masks phone numbers and email addresses in its logs. It does not log the memory recall query, and its channel error logs leave out message text and raw payloads. Set the level with `TWILIO_LOG_LEVEL`.
+TAC logs with [Pino](https://getpino.io/) and masks phone numbers and email addresses in its logs. It does not log the memory recall query, and its channel error logs leave out message text and raw payloads. Set the level with `TWILIO_LOG_LEVEL` (`trace`, `debug`, `info`, `warn`, `error`, `fatal`, `silent`, plus `WARNING` and `CRITICAL`; case-insensitive). An unrecognized value falls back to `info` with a warning.
 
-Masking applies to loggers from `createLogger()`, to a logger you pass as `TAC.create({ logger })` (except bindings it already has), and to `TACServer`'s default Fastify logger. It does not apply to a Fastify logger you configure yourself, through `fastify.logger` or `fastifyInstance`. To keep masking there, create the instance with `loggerInstance: createLogger()`:
+Masking applies to loggers from `createLogger()`, to a logger you pass as `TAC.create({ logger })` or `createTACInstanceCache({ logger })` (except bindings it already has), and to `TACServer`'s default Fastify logger. It does not apply to a Fastify logger you configure yourself, through `fastify.logger` or `fastifyInstance`. To keep masking there, create the instance with `loggerInstance: createLogger()`:
 
 ```typescript
 import Fastify from 'fastify';
@@ -207,15 +232,16 @@ const fastifyInstance = Fastify({ loggerInstance: createLogger() });
 - **[API Reference](https://twilio.github.io/twilio-agent-connect-typescript/)** - Full API documentation generated from the source
 - **[Getting Started Guide](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/)** - Examples and comprehensive documentation
 - **[Twilio Setup Wizard](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/twilio-setup/)** - Create your Memory Store and Conversation Configuration from a local web UI
-- **[OpenAI SDK Example](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/openai/)** - Complete multi-channel example with Voice, SMS, and Chat
-- **[WhatsApp Example](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/whatsapp/)** - WhatsApp channel with memory integration
-- **[Chat Example](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/chat/)** - Web chat integration example
-- **[ConversationRelay-Only Mode](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/relay-only/)** - Get started with voice using just ConversationRelay
-- **[OpenAI Realtime over Media Streams](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/openai-realtime/)** - Speech-to-speech voice calls, bridging Twilio Media Streams to the OpenAI Realtime API
-- **[GPT-Live over Media Streams](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/gpt-live/)** - Speech-to-speech voice calls, bridging Twilio Media Streams to the OpenAI GPT-Live API
-- **[Outbound Conversations](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/outbound/)** - Agent-initiated conversations example
-- **[Voice Call Events](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/voice-call-events/)** - Answering machine detection, recording, and call disposition on outbound calls
-- **[Voice DTMF](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/voice-dtmf/)** - Keypad input over ConversationRelay — collect an account number digit by digit and hand it to the agent as context
+- **[OpenAI SDK Example](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/examples/partners/openai-chat-completions.ts)** - Complete multi-channel example with Voice and SMS
+- **[Knowledge Example](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/examples/features/knowledge.ts)** - Ground agent answers in a Twilio Knowledge base
+- **[WhatsApp Example](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/examples/features/whatsapp.ts)** - WhatsApp channel with memory integration
+- **[Chat Example](https://github.com/twilio/twilio-agent-connect-typescript/tree/main/getting_started/examples/features/chat/)** - Web chat integration example
+- **[ConversationRelay-Only Mode](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/examples/features/relay-only.ts)** - Get started with voice using just ConversationRelay
+- **[OpenAI Realtime over Media Streams](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/examples/partners/openai-realtime.ts)** - Speech-to-speech voice calls, bridging Twilio Media Streams to the OpenAI Realtime API
+- **[GPT-Live over Media Streams](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/examples/partners/openai-gpt-live.ts)** - Speech-to-speech voice calls, bridging Twilio Media Streams to the OpenAI GPT-Live API
+- **[Outbound Conversations](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/examples/features/outbound.ts)** - Agent-initiated conversations example
+- **[Voice Call Events](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/examples/features/voice-call-events.ts)** - Answering machine detection, recording, and call disposition on outbound calls
+- **[Voice DTMF](https://github.com/twilio/twilio-agent-connect-typescript/blob/main/getting_started/examples/features/voice-dtmf.ts)** - Keypad input over ConversationRelay — collect an account number digit by digit and hand it to the agent as context
 - More examples coming soon
 
 **AWS, Microsoft, and Google connectors:**
@@ -231,7 +257,7 @@ const fastifyInstance = Fastify({ loggerInstance: createLogger() });
 
 # TAC Development / Contribution
 
-TAC uses npm workspaces for package management. Ensure you have Node.js and npm installed:
+TAC uses npm for package management. Ensure you have Node.js and npm installed:
 
 ```bash
 node --version  # Should be 22.13.0 or newer

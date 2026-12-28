@@ -10,6 +10,7 @@ import {
   ConversationRelayCallbackPayload,
   TwilioProviderCallbackResponse,
   InitiateVoiceConversationOptions,
+  InitiateVoiceConversationOptionsOpenAIRealtime,
   VoiceTwiMLOptionsConversationRelay,
   TwiMLRequest,
   ConversationWebhookPayload,
@@ -37,9 +38,10 @@ import type { ConversationRelayProviderConfigOptions } from './conversation-rela
 import { ConversationRelayProvider } from './conversation-relay/provider';
 import type { StreamTask } from './conversation-relay/provider';
 import type { VoiceProvider } from './provider';
-import { VoiceProviderConfig } from './provider';
+import { VoiceProviderConfig, isUnconfiguredDialedNumber } from './provider';
 import { elapsedMs, parseIso8601 } from '../../util/timestamps';
 import { errorLogFields } from '../../util/error-log-fields';
+import { maskAddress } from '../../util/log-redaction';
 
 /**
  * Channel name Conversation Orchestrator uses for voice participants. Not the
@@ -461,6 +463,19 @@ export class VoiceChannel extends BaseChannel {
   }
 
   /**
+   * Find TAC's agent participant at `address` on VOICE. Forwards to
+   * {@link findVoiceAgent}.
+   *
+   * @internal
+   */
+  public findVoiceAgentInternal(
+    participants: ConversationParticipant[],
+    address: string
+  ): ConversationParticipant | undefined {
+    return VoiceChannel.findVoiceAgent(participants, address);
+  }
+
+  /**
    * Start tracking a call's session. Forwards to {@link startConversation}.
    *
    * @internal
@@ -728,8 +743,7 @@ export class VoiceChannel extends BaseChannel {
     // With a CO conversation behind the call, CO's PARTICIPANT_ADDED reports
     // the start instead — see trackConversationStarted.
     if (!this.provider.conversationClosedByOrchestrator) {
-      trackEvent('Conversation Started', {
-        account_sid: this.config.accountSid,
+      trackEvent('Conversation Started', this.config, {
         channel: this.channelType,
         conversation_id: conversationId,
         has_profile_id: !!profileId,
@@ -782,8 +796,7 @@ export class VoiceChannel extends BaseChannel {
       await this.triggerConversationEnded(session);
       // Only when no CO conversation sits behind the call (relay-only, Media
       // Streams): otherwise CO's CLOSED reports the end, with CO's duration.
-      trackEvent('Conversation Ended', {
-        account_sid: this.config.accountSid,
+      trackEvent('Conversation Ended', this.config, {
         channel: this.channelType,
         conversation_id: conversationId,
         duration_ms: durationMs,
@@ -1042,8 +1055,7 @@ export class VoiceChannel extends BaseChannel {
     // Socket-open half of the Websocket Connected/Disconnected pair. Tracked
     // here rather than in a provider so every transport is covered; no
     // conversation identifier exists yet at this point.
-    trackEvent('Websocket Connected', {
-      account_sid: this.config.accountSid,
+    trackEvent('Websocket Connected', this.config, {
       channel: 'voice',
       provider: this.provider.providerId,
       orchestrator_enabled: this.config.isOrchestratorEnabled(),
@@ -1073,8 +1085,7 @@ export class VoiceChannel extends BaseChannel {
         ? conversationIdOrSession
         : (conversationIdOrSession.conversationId as ConversationId);
     await this.provider.sendResponse(conversationId, message, metadata);
-    trackEvent('Response Sent', {
-      account_sid: this.config.accountSid,
+    trackEvent('Response Sent', this.config, {
       channel: 'voice',
       conversation_id: conversationId,
       response_type: 'full',
@@ -1106,8 +1117,7 @@ export class VoiceChannel extends BaseChannel {
     // Empty means nothing reached the caller — an immediate abort, say — so
     // there is no response to report.
     if (fullResponse) {
-      trackEvent('Response Sent', {
-        account_sid: this.config.accountSid,
+      trackEvent('Response Sent', this.config, {
         channel: 'voice',
         conversation_id: conversationId,
         response_type: 'streaming',
@@ -1136,13 +1146,39 @@ export class VoiceChannel extends BaseChannel {
    *   in-process host (e.g. an affinity-routed deployment injecting a per-call
    *   `websocketUrl`). Typed against the ConversationRelay subtype for the same
    *   reason as {@link InboundCallTwimlHandler}.
+   * A call whose dialed phone number (`To`) is not in `phoneNumbers` is
+   * answered with `<Reject/>` and reported through `onError` with
+   * `dropped_inbound`, as messaging does for an unconfigured recipient. SIP
+   * (`sip:`) and Twilio Client (`client:`) calls are not checked.
+   *
    * @returns TwiML XML string for call connection.
    */
   public async handleIncomingCall(
     twimlRequest?: TwiMLRequest,
     options?: { hostTwimlOptions?: VoiceTwiMLOptionsConversationRelay }
   ): Promise<string> {
+    if (twimlRequest && isUnconfiguredDialedNumber(twimlRequest.to, this.config.phoneNumbers)) {
+      return this.rejectUnconfiguredCall(twimlRequest);
+    }
     return this.provider.handleIncomingCall(twimlRequest, options);
+  }
+
+  private rejectUnconfiguredCall(twimlRequest: TwiMLRequest): string {
+    const error = new Error(
+      'Inbound call to a number not in the configured phoneNumbers; rejected'
+    );
+    error.name = 'UnconfiguredAgentAddressError';
+    const dialed = maskAddress(twimlRequest.to ?? '');
+    this.logger.error({ call_sid: twimlRequest.callSid, dialed }, error.message);
+    this.handleError(error, {
+      call_sid: twimlRequest.callSid,
+      channel: CO_VOICE_CHANNEL,
+      dropped_inbound: true,
+      dialed,
+    });
+    const response = new Twilio.twiml.VoiceResponse();
+    response.reject();
+    return response.toString();
   }
 
   // =========================================================================
@@ -1163,7 +1199,7 @@ export class VoiceChannel extends BaseChannel {
    * @returns The placed call's `callSid`.
    */
   public async initiateOutboundConversation(
-    options: InitiateVoiceConversationOptions
+    options: InitiateVoiceConversationOptions | InitiateVoiceConversationOptionsOpenAIRealtime
   ): Promise<InitiateVoiceConversationResult> {
     return this.provider.initiateOutboundConversation(options);
   }

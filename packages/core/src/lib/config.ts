@@ -61,6 +61,15 @@ export class TACConfig {
   public readonly voiceActionPath: string;
   /** Base path the call-event callbacks are served under (default '/twilio/call-events'). */
   public readonly voiceCallEventPath: string;
+  /**
+   * Whether callback URLs TAC builds carry `accountSid`. Off unless a
+   * multi-tenant `TACServer` or `createTACInstanceCache` turns it on through
+   * {@link TAC.enableAccountSidInCallbackUrls}: only that server reads the
+   * tag back, so it is not an app setting.
+   *
+   * @internal
+   */
+  public accountSidInCallbackUrls = false;
   public readonly cintelConfigurationId?: string;
   public readonly cintelSummaryOperatorSid?: string;
   /** Optional Twilio region subdomain for API routing (e.g. transforms base URLs to `https://{product}.{region}.twilio.com`) */
@@ -334,7 +343,7 @@ export class TACConfig {
    * and TACServer registers routes at it, so the two can't drift.
    */
   public callEventPath(kind: CallEventKind): string {
-    return `${this.voiceCallEventPath.replace(/\/+$/, '')}/${kind}`;
+    return callEventPathFor(this.voiceCallEventPath, kind);
   }
 
   /**
@@ -353,7 +362,7 @@ export class TACConfig {
     if (!domain) {
       return undefined;
     }
-    return `https://${domain}${this.callEventPath(kind)}`;
+    return tagCallbackUrl(this, `https://${domain}${this.callEventPath(kind)}`);
   }
 
   /**
@@ -375,4 +384,64 @@ export class TACConfig {
       password: this.authToken,
     };
   }
+}
+
+/**
+ * `url` with `accountSid` set when the TAC is served by a multi-tenant server;
+ * otherwise `url` unchanged.
+ *
+ * Only the query changes: the first `accountSid` parameter is replaced in
+ * place and any others are dropped, else `accountSid` is appended. Names are
+ * compared percent-decoded, as the server reads them, so `%61ccountSid` is
+ * replaced too. Everything else stays exactly as written.
+ *
+ * @internal
+ */
+export function tagCallbackUrl(
+  config: Pick<TACConfig, 'accountSid' | 'accountSidInCallbackUrls'>,
+  url: string
+): string {
+  if (!config.accountSidInCallbackUrls) {
+    return url;
+  }
+  const hashAt = url.indexOf('#');
+  const beforeFragment = hashAt === -1 ? url : url.slice(0, hashAt);
+  const fragment = hashAt === -1 ? '' : url.slice(hashAt);
+  const queryAt = beforeFragment.indexOf('?');
+  const base = queryAt === -1 ? beforeFragment : beforeFragment.slice(0, queryAt);
+  const query = queryAt === -1 ? '' : beforeFragment.slice(queryAt + 1);
+  const tag = `accountSid=${config.accountSid}`;
+  const segments: string[] = [];
+  let tagged = false;
+  for (const segment of query ? query.split('&') : []) {
+    if (decodedQueryKey(segment) !== 'accountSid') {
+      segments.push(segment);
+    } else if (!tagged) {
+      segments.push(tag);
+      tagged = true;
+    }
+  }
+  if (!tagged) {
+    segments.push(tag);
+  }
+  return `${base}?${segments.join('&')}${fragment}`;
+}
+
+function decodedQueryKey(segment: string): string {
+  const key = segment.split('=', 1)[0] ?? segment;
+  try {
+    return decodeURIComponent(key);
+  } catch {
+    // A malformed escape can't decode to `accountSid` either way; Python's unquote keeps it as is.
+    return key;
+  }
+}
+
+/**
+ * Path a call-event callback is served at, under a `voiceCallEventPath` base.
+ *
+ * @internal
+ */
+export function callEventPathFor(basePath: string, kind: CallEventKind): string {
+  return `${basePath.replace(/\/+$/, '')}/${kind}`;
 }

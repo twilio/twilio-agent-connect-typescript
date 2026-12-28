@@ -69,7 +69,7 @@ export const MemoryParticipantSchema = z.object({
   name: z.string().max(256),
   address: z.string().max(254),
   channel: MemoryChannelTypeSchema,
-  type: MemoryParticipantTypeSchema.optional(),
+  type: MemoryParticipantTypeSchema.nullish(),
   profileId: z.string().nullable().optional(),
   deliveryStatus: MemoryDeliveryStatusSchema.optional(),
 });
@@ -101,8 +101,8 @@ export const MemoryCommunicationSchema = z.object({
   content: MemoryCommunicationContentSchema,
   recipients: z.array(MemoryParticipantSchema).max(100),
   channelId: z.string().max(256).nullable().optional(),
-  createdAt: z.string(),
-  updatedAt: z.string().optional(),
+  createdAt: z.string().nullish(),
+  updatedAt: z.string().nullish(),
 });
 
 export type MemoryCommunication = z.infer<typeof MemoryCommunicationSchema>;

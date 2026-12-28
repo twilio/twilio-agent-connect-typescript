@@ -174,6 +174,15 @@ export abstract class BaseChannel {
   }
 
   /**
+   * Whether this channel was built for `tac`.
+   *
+   * @internal
+   */
+  public isBuiltFor(tac: TAC): boolean {
+    return this.tac === tac;
+  }
+
+  /**
    * This channel's type as Conversation Orchestrator writes it on participant
    * addresses (`SMS`, `WHATSAPP`, `VOICE`, …).
    *
@@ -225,8 +234,7 @@ export abstract class BaseChannel {
     if (participant.type === 'UNKNOWN' && addresses.some(a => this.isOwnCoAddress(a))) {
       return;
     }
-    trackEvent('Conversation Started', {
-      account_sid: this.config.accountSid,
+    trackEvent('Conversation Started', this.config, {
       channel: this.channelType,
       conversation_id: participant.conversationId,
       has_profile_id: !!participant.profileId,

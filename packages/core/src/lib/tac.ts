@@ -14,7 +14,7 @@ import { MemoryClient } from '../clients/memory';
 import { ConversationClient } from '../clients/conversation';
 import { KnowledgeClient } from '../clients/knowledge';
 import { BaseChannel } from '../channels/base';
-import { Logger, createLogger, withScrubbing } from './logger';
+import { Logger, createLogger, withLogTags, withScrubbing } from './logger';
 import { shutdownAnalytics, trackEvent } from './analytics';
 import { maskAddress, redactErrorContext, redactErrorForLog } from '../util/log-redaction';
 import { OperatorResultProcessor } from './operator-result-processor';
@@ -56,6 +56,12 @@ export type MessageReadyCallback = (params: {
   memory: TACMemoryResponse | undefined;
   session: ConversationSession;
   channel: ChannelType;
+  /**
+   * Set on ConversationRelay voice turns only. Aborted when the caller
+   * interrupts the turn or hangs up. Once it is aborted, a string the callback
+   * returns is not auto-sent, so stop work early when it fires. A message sent
+   * with `channel.sendResponse()` is still sent.
+   */
   abortSignal?: AbortSignal;
 }) => Promise<string | null | void> | string | null | void;
 
@@ -98,7 +104,7 @@ export class TAC {
   private memoryClient: MemoryClient | null = null;
   private knowledgeClient: KnowledgeClient | null = null;
   private conversationClient: ConversationClient | null = null;
-  private readonly channels: Map<ChannelType, BaseChannel>;
+  private readonly channelsByType: Map<ChannelType, BaseChannel>;
   private cintelProcessor?: OperatorResultProcessor;
 
   private memoryStoreId: string | undefined;
@@ -118,6 +124,14 @@ export class TAC {
   // Conversations recently reported ended — see reportConversationEnded.
   private readonly reportedEnded = new ExpiringMap<true>({ ttlMs: ENDED_REPORT_TTL_MS });
 
+  // Tags on every record from `logger` and its children — see tagLogsWithAccountSid.
+  private readonly logTags: Record<string, unknown> = {};
+
+  // Open activities (requests, live WebSockets) — see trackActivity.
+  private openActivities = 0;
+  private idleSinceMs = performance.now();
+  private idleWaiters: Array<() => void> = [];
+
   private constructor(token: symbol, options: TACOptions = {}) {
     if (token !== TAC.FACTORY_TOKEN) {
       throw new Error('TAC constructor is private. Use TAC.create() instead of new TAC().');
@@ -136,8 +150,8 @@ export class TAC {
       : createLogger({ name: 'tac' });
 
     this.config = finalConfig;
-    this.logger = finalLogger;
-    this.channels = new Map();
+    this.logger = withLogTags(finalLogger, this.logTags);
+    this.channelsByType = new Map();
   }
 
   public static async create(options: TACOptions = {}): Promise<TAC> {
@@ -204,9 +218,14 @@ export class TAC {
    * Only one channel per type is registered: registering a different instance
    * of the same type shuts down and replaces the existing one. Registering the
    * same instance again is a no-op.
+   *
+   * @throws Error if the channel was built for another TAC.
    */
   public registerChannel(channel: BaseChannel): void {
-    const existingChannel = this.channels.get(channel.channelType);
+    if (!channel.isBuiltFor(this)) {
+      throw new Error('Channel was built for another TAC instance');
+    }
+    const existingChannel = this.channelsByType.get(channel.channelType);
     if (existingChannel === channel) {
       // Re-running the setup would overwrite callbacks set since the first
       // registration, and the replace path below would shut this channel down.
@@ -222,7 +241,7 @@ export class TAC {
       existingChannel.shutdown();
     }
 
-    this.channels.set(channel.channelType, channel);
+    this.channelsByType.set(channel.channelType, channel);
 
     // Set up channel event listeners
     this.setupChannelEventListeners(channel);
@@ -382,7 +401,7 @@ export class TAC {
     try {
       // Use the channel type passed from the event handler, not lookup by conversation ID
       // This ensures voice prompts use voice channel even if SMS also has this conversation
-      const channel = this.channels.get(data.channelType);
+      const channel = this.channelsByType.get(data.channelType);
       if (!channel) {
         throw new Error(`No channel found for type ${data.channelType}`);
       }
@@ -399,6 +418,16 @@ export class TAC {
 
       // Memory is now fetched by channels based on their memoryMode configuration
       const memory = data.userMemory;
+
+      // The caller interrupted (or hung up) before the callback started,
+      // for example during memory retrieval: the turn is already stale.
+      if (data.abortSignal?.aborted) {
+        this.logger.info(
+          { conversation_id: data.conversationId },
+          'Turn was interrupted before the callback ran, skipping it'
+        );
+        return;
+      }
 
       // Execute callback
       this.logger.debug(
@@ -423,7 +452,15 @@ export class TAC {
 
         // Auto-send if callback returned a string
         if (typeof response === 'string') {
-          if (response === '') {
+          if (data.abortSignal?.aborted) {
+            // Speaking a reply to an utterance the caller talked over (or after
+            // they hung up) is stale. Streaming replies stop on the same signal
+            // in ConversationRelayProvider.sendStreamingResponse.
+            this.logger.info(
+              { conversation_id: data.conversationId },
+              'Turn was interrupted, skipping auto-send'
+            );
+          } else if (response === '') {
             this.logger.warn(
               { conversation_id: data.conversationId },
               'Callback returned empty string, skipping auto-send'
@@ -508,6 +545,29 @@ export class TAC {
   }
 
   /**
+   * Add `accountSid` to the callback URLs this TAC builds. Called by the
+   * multi-tenant `TACServer` and `createTACInstanceCache`, which route
+   * callbacks by that tag.
+   *
+   * @internal
+   */
+  public enableAccountSidInCallbackUrls(): void {
+    this.config.accountSidInCallbackUrls = true;
+  }
+
+  /**
+   * Add `accountSid` to every record from this TAC's logger and its children
+   * (clients, channels, providers), including those made before the call.
+   * Called by the multi-tenant `TACServer` when it serves the TAC, so a TAC
+   * from a custom `getTAC` is tagged like one the instance cache built.
+   *
+   * @internal
+   */
+  public tagLogsWithAccountSid(): void {
+    this.logTags.accountSid = this.config.accountSid;
+  }
+
+  /**
    * Whether an `onConversationEnded` handler is registered. Channels check this
    * before rebuilding a session from Conversation Orchestrator: with no
    * handler, there is nothing to hand it to.
@@ -572,8 +632,7 @@ export class TAC {
       return;
     }
     this.reportedEnded.set(conversationId, true);
-    trackEvent('Conversation Ended', {
-      account_sid: this.config.accountSid,
+    trackEvent('Conversation Ended', this.config, {
       conversation_id: conversationId,
       ...(durationMs !== undefined && { duration_ms: durationMs }),
     });
@@ -590,10 +649,19 @@ export class TAC {
   }
 
   /**
+   * Registered channels, in registration order.
+   *
+   * @internal
+   */
+  public get channels(): readonly BaseChannel[] {
+    return [...this.channelsByType.values()];
+  }
+
+  /**
    * Get registered channel by type
    */
   public getChannel<T extends BaseChannel>(channelType: ChannelType): T | undefined {
-    return this.channels.get(channelType) as T | undefined;
+    return this.channelsByType.get(channelType) as T | undefined;
   }
 
   /**
@@ -846,15 +914,62 @@ export class TAC {
   }
 
   /**
+   * Mark work in progress on this TAC: a request being handled or a live
+   * WebSocket. Call the returned function when it ends (extra calls are
+   * ignored). `TACServer` does this for every request and connection it
+   * serves, so the instance cache never evicts a TAC in use. Call it yourself
+   * only for work you run outside `TACServer`.
+   */
+  public trackActivity(): () => void {
+    this.openActivities++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.openActivities--;
+      if (this.openActivities === 0) {
+        this.idleSinceMs = performance.now();
+        const waiters = this.idleWaiters;
+        this.idleWaiters = [];
+        for (const resolve of waiters) resolve();
+      }
+    };
+  }
+
+  /** Whether no activity is open on this TAC (see {@link trackActivity}). */
+  public isIdle(): boolean {
+    return this.openActivities === 0;
+  }
+
+  /**
+   * When this TAC was last active, in `performance.now()` milliseconds (a
+   * monotonic clock, not epoch time): now while it is busy, otherwise when its
+   * last activity ended (or when it was created).
+   */
+  public get lastActiveAt(): number {
+    return this.isIdle() ? this.idleSinceMs : performance.now();
+  }
+
+  /**
+   * Resolves once no activity is open on this TAC.
+   *
+   * @internal
+   */
+  public whenIdle(): Promise<void> {
+    if (this.isIdle()) return Promise.resolve();
+    return new Promise(resolve => this.idleWaiters.push(resolve));
+  }
+
+  /**
    * Shutdown TAC and cleanup resources
    */
   public shutdown(): void {
-    for (const channel of this.channels.values()) {
+    for (const channel of this.channelsByType.values()) {
       this.logger.debug({ channel: channel.channelType }, 'Shutting down channel');
       channel.shutdown();
     }
 
-    this.channels.clear();
+    this.channelsByType.clear();
     shutdownAnalytics().catch(() => {});
     this.logger.info('TAC shutdown complete');
   }

@@ -1,4 +1,6 @@
+import { timingSafeEqual } from 'node:crypto';
 import Fastify, {
+  FastifyError,
   FastifyInstance,
   FastifyServerOptions,
   FastifyRequest,
@@ -10,8 +12,19 @@ import gracefulShutdown from 'fastify-graceful-shutdown';
 import type { WebSocket } from 'ws';
 import twilio from 'twilio';
 
-import { twiMLRequestFromForm, CALL_EVENT_KINDS } from '@twilio/tac-core';
+import {
+  twiMLRequestFromForm,
+  CALL_EVENT_KINDS,
+  DEFAULT_VOICE_PATHS,
+  callEventPathFor,
+  errorLogFields,
+  shutdownAnalytics,
+  TACBuildBackoffError,
+  trimVoicePath,
+} from '@twilio/tac-core';
+import type { CallEventKind } from '@twilio/tac-core';
 import { TAC, VoiceChannel, MessagingChannel, createLogger } from '@twilio/tac-core';
+import type { SignatureCheck } from '@twilio/tac-core';
 
 /**
  * Server configuration options
@@ -77,6 +90,118 @@ export interface TACServerConfig {
   messagingChannels?: MessagingChannel[];
 }
 
+/** A signature check that runs once per auth token and records whether any failed. */
+function memoized(check: SignatureCheck): SignatureCheck & { rejected: boolean } {
+  const results = new Map<string, boolean>();
+  const verify = Object.assign(
+    (authToken: string): boolean => {
+      let ok = results.get(authToken);
+      if (ok === undefined) {
+        ok = check(authToken);
+        results.set(authToken, ok);
+        if (!ok) verify.rejected = true;
+      }
+      return ok;
+    },
+    { rejected: false }
+  );
+  return verify;
+}
+
+/**
+ * Returns the TAC serving an Account SID, or `undefined` when the account is
+ * not a tenant. See {@link MultiTenantTACServerConfig.getTAC}.
+ */
+export type GetTAC = (
+  accountSid: string,
+  verify: SignatureCheck
+) => Promise<TAC | undefined> | TAC | undefined;
+
+/**
+ * Configuration for a multi-tenant {@link TACServer}: one server, one set of
+ * webhook URLs, and one TAC per tenant, chosen by each request's Account SID.
+ */
+export interface MultiTenantTACServerConfig extends Omit<
+  TACServerConfig,
+  'voiceChannel' | 'messagingChannels'
+> {
+  /**
+   * Returns the tenant's TAC for an Account SID, or `undefined` for an account
+   * that is not a tenant (the request gets a 403). Use
+   * `createTACInstanceCache(...).getTAC`, or your own function. A TAC it
+   * returns must:
+   *
+   * - have its channels registered (`tac.registerChannel(...)`), since the
+   *   server routes each request to the tenant TAC's channels;
+   * - come back fast on repeat calls.
+   *
+   * It is passed `verify(authToken)`, which checks the request's signature.
+   * The server checks the returned TAC's token itself too, but by then a TAC
+   * exists: call `verify` before building one, as `createTACInstanceCache`
+   * does, so a forged request builds nothing. Return `undefined` when it fails.
+   *
+   * `createTACInstanceCache()` tags each TAC's callback URLs with `accountSid`
+   * from the start. The server tags a TAC from your own `getTAC` from its first
+   * request, so URLs it builds before that, such as a cold outbound call, carry
+   * no `accountSid`.
+   *
+   * A throw answers the request with 503.
+   */
+  getTAC: GetTAC;
+
+  /**
+   * Voice route paths. Each tenant's `TACConfig` must use the same values
+   * (requests for a tenant whose paths differ get a 500). Read like
+   * `TACConfig`'s: trimmed, and empty or unset means `TACConfig`'s default.
+   */
+  voiceWebsocketPath?: string;
+  /** See {@link voiceWebsocketPath}. */
+  voiceActionPath?: string;
+  /** See {@link voiceWebsocketPath}. */
+  voiceCallEventPath?: string;
+}
+
+/** The TAC and channels one request is served by. */
+interface RequestTarget {
+  tac: TAC;
+  voiceChannel: VoiceChannel | undefined;
+  /** All channels that need webhook processing (voice + messaging) */
+  webhookChannels: (VoiceChannel | MessagingChannel)[];
+}
+
+const ACCOUNT_SID_PATTERN = /^AC[0-9a-fA-F]{32}$/;
+
+const VOICE_PATH_KEYS = ['voiceWebsocketPath', 'voiceActionPath', 'voiceCallEventPath'] as const;
+
+/** Multi-tenant options that are not server settings. */
+const MULTI_TENANT_ONLY_KEYS = [
+  'getTAC',
+  'voiceWebsocketPath',
+  'voiceActionPath',
+  'voiceCallEventPath',
+] as const;
+
+const MESSAGING_CHANNEL_TYPES = ['sms', 'rcs', 'chat', 'whatsapp'] as const;
+
+/** One 403 body for a bad signature and an unknown account, so callers can't probe for tenants. */
+const FORBIDDEN_BODY = { error: 'Invalid webhook signature' };
+
+const INTERNAL_ERROR_BODY = { error: 'Internal server error' };
+
+const UNAVAILABLE_BODY = { error: 'Service unavailable' };
+
+const REFUSAL_BODIES = { 403: FORBIDDEN_BODY, 500: INTERNAL_ERROR_BODY, 503: UNAVAILABLE_BODY };
+
+/** Error code the JSON parser gives a multi-tenant body that is not valid UTF-8. */
+const INVALID_UTF8_BODY = 'TAC_ERR_INVALID_UTF8_BODY';
+
+/** Whether `signature` is Twilio's signature of `url`, exactly as written, with no params. */
+function signatureMatches(authToken: string, signature: string, url: string): boolean {
+  const expected = Buffer.from(twilio.getExpectedTwilioSignature(authToken, url, {}));
+  const given = Buffer.from(signature);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
 /**
  * Default server configuration
  */
@@ -99,6 +224,16 @@ function stripTrailingSlash(path: string): string {
 
 /** What the voice channel's webhook handlers hand back for a reply. */
 type CallEventResult = { status: number; content: string; contentType: string };
+
+/** A request URL's path, without the query and percent-decoded where possible. */
+function requestPath(url: string): string {
+  const path = url.split('?')[0] ?? '';
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
 
 /**
  * Batteries-included Fastify server for TAC
@@ -125,19 +260,57 @@ type CallEventResult = { status: number; content: string; contentType: string };
  */
 export class TACServer {
   public readonly fastify: FastifyInstance;
-  private readonly tac: TAC;
   private readonly config: Required<
     Omit<TACServerConfig, 'fastify' | 'fastifyInstance' | 'voiceChannel' | 'messagingChannels'>
   >;
-  /** All enabled messaging channels */
-  private readonly messagingChannels: MessagingChannel[];
-  /** Voice channel instance */
-  private readonly voiceChannel: VoiceChannel | undefined;
-  /** All channels that need webhook processing (voice + messaging) */
-  private readonly webhookChannels: (VoiceChannel | MessagingChannel)[];
-
-  constructor(tac: TAC, config: TACServerConfig = {}) {
-    this.tac = tac;
+  /** The one TAC a single-tenant server serves; undefined in multi-tenant mode. */
+  private readonly single: RequestTarget | undefined;
+  /** The tenant lookup in multi-tenant mode; undefined in single-tenant mode. */
+  private readonly getTAC: GetTAC | undefined;
+  private readonly voicePaths: {
+    voiceWebsocketPath: string;
+    voiceActionPath: string;
+    voiceCallEventPath: string;
+  };
+  /** Each checked voice WebSocket upgrade's TAC and voice channel, until its handler runs. */
+  private readonly socketTargets = new WeakMap<
+    FastifyRequest,
+    { tac: TAC; voiceChannel: VoiceChannel }
+  >();
+  /** Each in-flight request's target and the release for its activity. */
+  private readonly requestTargets = new WeakMap<
+    FastifyRequest,
+    { target: RequestTarget; release: () => void }
+  >();
+  /**
+   * Single-tenant: serve one TAC.
+   */
+  constructor(tac: TAC, config?: TACServerConfig);
+  /**
+   * Multi-tenant: serve every tenant from one set of webhook URLs, choosing
+   * each request's TAC by its Account SID. See {@link MultiTenantTACServerConfig}.
+   *
+   * Each request's Account SID comes from the `accountSid` query parameter
+   * on URLs TAC minted, otherwise from the body (`AccountSid` on form posts,
+   * `data.accountId` on Conversation Orchestrator webhooks, `accountId` on
+   * Conversation Intelligence webhooks). The signature is checked with that
+   * tenant's auth token before any handler runs.
+   */
+  constructor(config: MultiTenantTACServerConfig);
+  constructor(tacOrConfig: TAC | MultiTenantTACServerConfig, maybeConfig: TACServerConfig = {}) {
+    const multiTenant = !(tacOrConfig instanceof TAC);
+    const getTACOption: unknown = multiTenant
+      ? (tacOrConfig as Partial<MultiTenantTACServerConfig> | null | undefined)?.getTAC
+      : (maybeConfig as Record<string, unknown>).getTAC;
+    if (tacOrConfig == null || multiTenant === (getTACOption === undefined)) {
+      throw new Error('TACServer takes exactly one of a TAC and getTAC.');
+    }
+    if (multiTenant && typeof getTACOption !== 'function') {
+      throw new TypeError('getTAC must be a function.');
+    }
+    const config: TACServerConfig | MultiTenantTACServerConfig = multiTenant
+      ? tacOrConfig
+      : maybeConfig;
 
     // Handle deprecated `messaging` field: log warning and apply fallback if needed
     const webhookPaths = { ...DEFAULT_CONFIG.webhookPaths, ...config.webhookPaths };
@@ -152,62 +325,103 @@ export class TACServer {
       }
     }
 
+    const serverConfig: Record<string, unknown> = { ...config };
+    for (const key of MULTI_TENANT_ONLY_KEYS) delete serverConfig[key];
     this.config = {
       ...DEFAULT_CONFIG,
-      ...config,
+      ...serverConfig,
       webhookPaths,
     };
 
-    // Resolve channels: prefer explicit kwargs, fall back to tac.getChannel()
-    this.voiceChannel = config.voiceChannel ?? tac.getChannel<VoiceChannel>('voice');
+    if (multiTenant) {
+      const multi = tacOrConfig;
+      for (const field of ['voiceChannel', 'messagingChannels'] as const) {
+        if ((multi as Partial<TACServerConfig>)[field] != null) {
+          throw new Error(
+            `TACServer: ${field} is not accepted in multi-tenant mode. Register each ` +
+              "tenant's channels on its TAC (configureTACInstance, or your getTAC)."
+          );
+        }
+      }
+      this.voicePaths = { ...DEFAULT_VOICE_PATHS };
+      for (const field of VOICE_PATH_KEYS) {
+        const value = trimVoicePath(multi[field]);
+        if (value == null) continue;
+        if (typeof value !== 'string' || !value.startsWith('/')) {
+          throw new Error(
+            `TACServer: ${field} must start with '/', got ${JSON.stringify(multi[field])}.`
+          );
+        }
+        this.voicePaths[field] = value;
+      }
+      this.getTAC = multi.getTAC;
+      this.single = undefined;
+    } else {
+      const tac = tacOrConfig;
+      const singleConfig = config as TACServerConfig;
+      if (VOICE_PATH_KEYS.some(field => (maybeConfig as Record<string, unknown>)[field] != null)) {
+        throw new Error(
+          'voiceWebsocketPath, voiceActionPath and voiceCallEventPath are multi-tenant ' +
+            'options: in single-tenant mode, set them on TACConfig.'
+        );
+      }
+      const tacConfig = tac.getConfig();
+      this.voicePaths = {
+        voiceWebsocketPath: tacConfig.voiceWebsocketPath,
+        voiceActionPath: tacConfig.voiceActionPath,
+        voiceCallEventPath: tacConfig.voiceCallEventPath,
+      };
+      this.getTAC = undefined;
 
-    // Fail fast at construction if a voice channel is attached but no public
-    // URL is configured. Without this check, the misconfiguration would only
-    // surface on the first inbound call as a 500 — easy to miss in CI or smoke
-    // tests that don't hit voice. Custom adapters (Express/etc.) constructing
-    // VoiceChannel directly still get the runtime error on first request.
-    if (this.voiceChannel && !tac.getConfig().voiceCallbackDomain) {
-      throw new Error(
-        'Voice channel is configured but TACConfig.voicePublicDomain is not set. ' +
-          'Set it directly or via the TWILIO_VOICE_PUBLIC_DOMAIN env var. ' +
-          '(TACConfig.instancePublicDomain also satisfies this, if each replica ' +
-          'is directly addressable.)'
-      );
+      // Resolve channels: prefer explicit kwargs, fall back to tac.getChannel()
+      const voiceChannel = singleConfig.voiceChannel ?? tac.getChannel<VoiceChannel>('voice');
+
+      // Fail fast at construction if a voice channel is attached but no public
+      // URL is configured. Without this check, the misconfiguration would only
+      // surface on the first inbound call as a 500 — easy to miss in CI or smoke
+      // tests that don't hit voice. Custom adapters (Express/etc.) constructing
+      // VoiceChannel directly still get the runtime error on first request.
+      if (voiceChannel && !tacConfig.voiceCallbackDomain) {
+        throw new Error(
+          'Voice channel is configured but TACConfig.voicePublicDomain is not set. ' +
+            'Set it directly or via the TWILIO_VOICE_PUBLIC_DOMAIN env var. ' +
+            '(TACConfig.instancePublicDomain also satisfies this, if each replica ' +
+            'is directly addressable.)'
+        );
+      }
+      const messagingChannels = singleConfig.messagingChannels ?? registeredMessagingChannels(tac);
+
+      // Gather all channels that need webhook processing
+      const webhookChannels: (VoiceChannel | MessagingChannel)[] = [];
+      if (voiceChannel) {
+        webhookChannels.push(voiceChannel);
+      }
+      webhookChannels.push(...messagingChannels);
+
+      // Register explicitly passed channels so their messages reach onMessageReady
+      // and tac.shutdown() stops them. Channels resolved from tac.getChannel() are
+      // already registered, which makes this a no-op for them. Every channel is
+      // checked first so a failed construction leaves tac's channels untouched.
+      if (webhookChannels.some(channel => !channel.isBuiltFor(tac))) {
+        throw new Error('Channel was built for another TAC instance');
+      }
+      for (const channel of webhookChannels) {
+        tac.registerChannel(channel);
+      }
+
+      if (webhookChannels.length === 0) {
+        console.warn(
+          'TACServer: No channels configured for webhook processing. Pass `voiceChannel` / `messagingChannels` to enable webhooks.'
+        );
+      }
+      this.single = { tac, voiceChannel, webhookChannels };
     }
+
     // Unconditional, because the call-event routes register unconditionally
     // (like the TwiML and ConversationRelay routes) — so the collision is real
     // whether or not a voice channel is attached.
     this.validateCallEventPaths();
-    this.messagingChannels =
-      config.messagingChannels ??
-      (
-        [
-          tac.getChannel<MessagingChannel>('sms'),
-          tac.getChannel<MessagingChannel>('rcs'),
-          tac.getChannel<MessagingChannel>('chat'),
-          tac.getChannel<MessagingChannel>('whatsapp'),
-        ] as (MessagingChannel | undefined)[]
-      ).filter((ch): ch is MessagingChannel => ch != null);
 
-    // Gather all channels that need webhook processing
-    this.webhookChannels = [];
-    if (this.voiceChannel) {
-      this.webhookChannels.push(this.voiceChannel);
-    }
-    this.webhookChannels.push(...this.messagingChannels);
-
-    // Register explicitly passed channels so their messages reach onMessageReady
-    // and tac.shutdown() stops them. Channels resolved from tac.getChannel() are
-    // already registered, which makes this a no-op for them.
-    for (const channel of this.webhookChannels) {
-      tac.registerChannel(channel);
-    }
-
-    if (this.webhookChannels.length === 0) {
-      console.warn(
-        'TACServer: No channels configured for webhook processing. Pass `voiceChannel` / `messagingChannels` to enable webhooks.'
-      );
-    }
     // Use the user-supplied Fastify instance if provided; otherwise create
     // a default one with Pino logging.
     if (config.fastifyInstance) {
@@ -220,6 +434,10 @@ export class TACServer {
         ...config.fastify,
       });
     }
+  }
+
+  private callEventPath(kind: CallEventKind): string {
+    return callEventPathFor(this.voicePaths.voiceCallEventPath, kind);
   }
 
   /**
@@ -235,11 +453,10 @@ export class TACServer {
    * time, so it doesn't need re-checking here.
    */
   private validateCallEventPaths(): void {
-    const cfg = this.tac.getConfig();
-
+    const prefix = this.single ? 'TACConfig.' : '';
     const others: Record<string, string> = {
       [stripTrailingSlash(this.config.webhookPaths.twiml || '/twiml')]: 'webhookPaths.twiml',
-      [stripTrailingSlash(cfg.voiceActionPath)]: 'TACConfig.voiceActionPath',
+      [stripTrailingSlash(this.voicePaths.voiceActionPath)]: `${prefix}voiceActionPath`,
       [stripTrailingSlash(this.config.webhookPaths.conversation || '/webhook')]:
         'webhookPaths.conversation',
     };
@@ -248,11 +465,11 @@ export class TACServer {
     }
 
     for (const kind of CALL_EVENT_KINDS) {
-      const path = cfg.callEventPath(kind);
+      const path = this.callEventPath(kind);
       const clash = others[stripTrailingSlash(path)];
       if (clash !== undefined) {
         throw new Error(
-          `TACConfig.voiceCallEventPath expands to '${path}', which collides with ` +
+          `${prefix}voiceCallEventPath expands to '${path}', which collides with ` +
             `${clash}. Both would register as POST routes and requests would ` +
             'reach the wrong handler.'
         );
@@ -281,81 +498,444 @@ export class TACServer {
   }
 
   /**
-   * Validate the Twilio signature on an HTTP request. On failure, sends a 403
-   * reply (Fastify halts the request once `reply.send` is called in a
-   * `preHandler`, so the route handler won't run). Scoped to TAC-registered
-   * webhook routes — does not run on user-added routes registered on
-   * `server.fastify`.
+   * Whether an HTTP request carries a valid Twilio signature for `authToken`.
+   * The validator throws on a host it can't parse (an out-of-range port, say);
+   * that is a bad signature, not a server error.
    */
-  private async validateRequestSignature(
-    request: FastifyRequest,
-    reply: FastifyReply
-  ): Promise<void> {
+  private isValidRequestSignature(request: FastifyRequest, authToken: string): boolean {
     const signature = request.headers['x-twilio-signature'] as string;
     const url = this.getWebhookUrl(request);
-    const authToken = this.tac.getConfig().authToken;
 
-    let isValid: boolean;
-    if (request.url.includes('bodySHA256=')) {
-      const body = (request as FastifyRequest & { rawBody?: string }).rawBody ?? '';
-      isValid = twilio.validateRequestWithBody(authToken, signature, url, body);
-    } else {
+    const rawBody = (request as FastifyRequest & { rawBody?: string }).rawBody;
+    try {
+      if (rawBody !== undefined) {
+        // Twilio signs JSON bodies through a bodySHA256 query parameter; without it the body is unsigned.
+        return (
+          request.url.includes('bodySHA256=') &&
+          twilio.validateRequestWithBody(authToken, signature, url, rawBody)
+        );
+      }
       const params = (request.body as Record<string, string>) || {};
-      isValid = twilio.validateRequest(authToken, signature, url, params);
+      return twilio.validateRequest(authToken, signature, url, params);
+    } catch {
+      return false;
+    }
+  }
+
+  private logInvalidSignature(request: FastifyRequest, accountSid?: string): void {
+    this.fastify.log.warn(
+      {
+        path: requestPath(request.url),
+        accountSid,
+        hasSignature: !!request.headers['x-twilio-signature'],
+      },
+      'Invalid Twilio webhook signature'
+    );
+  }
+
+  /**
+   * Multi-tenant only: a body no Account SID can be read from, rejected before
+   * any lookup. Fastify already refused malformed JSON and unknown types; this
+   * catches a JSON value that is not an object and a body another parser took
+   * (`text/plain`, or one the app registered).
+   */
+  private unacceptableBody(
+    request: FastifyRequest
+  ): { status: 400 | 415; reason: string } | undefined {
+    if ((request as FastifyRequest & { rawBody?: string }).rawBody !== undefined) {
+      const body: unknown = request.body;
+      return typeof body === 'object' && body !== null && !Array.isArray(body)
+        ? undefined
+        : { status: 400, reason: 'Webhook payload must be a JSON object' };
+    }
+    const contentType = request.headers['content-type'];
+    const mediaType = contentType?.split(';')[0]?.trim().toLowerCase();
+    if (mediaType === 'application/x-www-form-urlencoded') return undefined;
+    if (mediaType === undefined && request.body === undefined) return undefined;
+    return { status: 415, reason: 'Unsupported Content-Type' };
+  }
+
+  /**
+   * The Account SID a request names: the `accountSid` query parameter on URLs
+   * TAC minted, else the body's `AccountSid` (form posts), `data.accountId`
+   * (Conversation Orchestrator) or `accountId` (Conversation Intelligence).
+   * Both present and different is a forgery, since the signature covers both.
+   */
+  private requestAccountSid(
+    request: FastifyRequest
+  ): { accountSid: string } | { status: 400 | 403; reason: string } {
+    const invalid = { status: 400, reason: 'Missing or invalid Account SID' } as const;
+    const query = request.query as Record<string, unknown> | undefined;
+    if (Array.isArray(query?.accountSid)) return invalid;
+    const fromQuery = typeof query?.accountSid === 'string' ? query.accountSid : undefined;
+
+    const body = request.body as Record<string, unknown> | undefined;
+    let candidates: unknown[];
+    if ((request as FastifyRequest & { rawBody?: string }).rawBody !== undefined) {
+      const data = body?.data as Record<string, unknown> | undefined;
+      candidates = [data?.accountId, body?.accountId];
+    } else {
+      if (Array.isArray(body?.AccountSid)) return invalid;
+      candidates = [body?.AccountSid];
+    }
+    const fromBody = candidates.find((value): value is string => typeof value === 'string');
+
+    if (fromQuery !== undefined && fromBody !== undefined && fromQuery !== fromBody) {
+      return { status: 403, reason: 'Account SID in query and body differ' };
+    }
+    const accountSid = fromQuery ?? fromBody;
+    if (accountSid === undefined || !ACCOUNT_SID_PATTERN.test(accountSid)) return invalid;
+    return { accountSid };
+  }
+
+  /**
+   * The tenant TAC's voice path that differs from this server's, if any. The
+   * server registered its routes at its own paths, so a tenant minting URLs
+   * on other paths would send Twilio to a 404.
+   */
+  private mismatchedVoicePath(tac: TAC): string | undefined {
+    if (!tac.getChannel('voice')) return undefined;
+    const cfg = tac.getConfig();
+    return (['voiceWebsocketPath', 'voiceActionPath', 'voiceCallEventPath'] as const).find(
+      field => cfg[field] !== this.voicePaths[field]
+    );
+  }
+
+  /**
+   * Look up a tenant's TAC, logging a failure: `'unavailable'` when getTAC
+   * threw, `'wrong-account'` when it returned a TAC for another account.
+   */
+  private async lookUpTenant(
+    accountSid: string,
+    verify: SignatureCheck
+  ): Promise<TAC | undefined | 'unavailable' | 'wrong-account'> {
+    let tac: TAC | undefined;
+    try {
+      tac = await this.getTAC!(accountSid, verify);
+    } catch (err) {
+      if (err instanceof TACBuildBackoffError) {
+        this.fastify.log.warn({ accountSid, error: err.message }, 'TAC build backing off');
+      } else {
+        this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'TAC lookup failed');
+      }
+      return 'unavailable';
+    }
+    if (tac && tac.getConfig().accountSid !== accountSid) {
+      this.fastify.log.error(
+        { accountSid, returnedAccountSid: tac.getConfig().accountSid },
+        "TAC lookup returned another account's TAC"
+      );
+      return 'wrong-account';
+    }
+    return tac;
+  }
+
+  /**
+   * `preHandler` for every TAC webhook route: find the request's TAC, check
+   * its signature with that TAC's auth token, and mark the TAC busy. Fastify
+   * halts the request once `reply.send` is called here, so the route handler
+   * doesn't run on failure. Scoped to TAC-registered routes — does not run on
+   * user-added routes registered on `server.fastify`.
+   */
+  private async authorizeRequest(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+    if (this.single) {
+      if (!this.isValidRequestSignature(request, this.single.tac.getConfig().authToken)) {
+        this.logInvalidSignature(request);
+        await reply.code(403).send(FORBIDDEN_BODY);
+        return;
+      }
+      this.requestTargets.set(request, {
+        target: this.single,
+        release: this.single.tac.trackActivity(),
+      });
+      return;
     }
 
-    if (!isValid) {
-      this.fastify.log.warn({ url, hasSignature: !!signature }, 'Invalid Twilio webhook signature');
-      await reply.code(403).send({ error: 'Invalid webhook signature' });
+    const unacceptable = this.unacceptableBody(request);
+    if (unacceptable) {
+      this.fastify.log.warn({ path: requestPath(request.url) }, unacceptable.reason);
+      await reply.code(unacceptable.status).send({ error: unacceptable.reason });
+      return;
     }
+
+    const resolved = this.requestAccountSid(request);
+    if (!('accountSid' in resolved)) {
+      this.fastify.log.warn({ path: requestPath(request.url) }, resolved.reason);
+      await reply
+        .code(resolved.status)
+        .send(resolved.status === 403 ? FORBIDDEN_BODY : { error: resolved.reason });
+      return;
+    }
+    const { accountSid } = resolved;
+    request.log = request.log.child({ accountSid });
+
+    const verify = memoized(authToken => this.isValidRequestSignature(request, authToken));
+    const tac = await this.lookUpTenant(accountSid, verify);
+    if (tac === 'unavailable') {
+      await reply.code(503).send(UNAVAILABLE_BODY);
+      return;
+    }
+    if (tac === 'wrong-account') {
+      await reply.code(500).send(INTERNAL_ERROR_BODY);
+      return;
+    }
+    if (!tac && !verify.rejected) {
+      this.fastify.log.warn({ accountSid }, 'Unknown account');
+      await reply.code(403).send(FORBIDDEN_BODY);
+      return;
+    }
+    if (!tac || !verify(tac.getConfig().authToken)) {
+      this.logInvalidSignature(request, accountSid);
+      await reply.code(403).send(FORBIDDEN_BODY);
+      return;
+    }
+    const mismatch = this.mismatchedVoicePath(tac);
+    if (mismatch) {
+      this.fastify.log.error(
+        { accountSid, field: mismatch },
+        "Tenant TAC's voice path differs from the server's"
+      );
+      await reply.code(500).send(INTERNAL_ERROR_BODY);
+      return;
+    }
+    // So the callbacks this TAC mints (voice WebSocket, `<Connect action>`,
+    // call events) name the tenant they belong to.
+    tac.enableAccountSidInCallbackUrls();
+    tac.tagLogsWithAccountSid();
+
+    this.requestTargets.set(request, {
+      target: targetFor(tac),
+      release: tac.trackActivity(),
+    });
+  }
+
+  /**
+   * Wrap a route handler: hand it the request's target, and end the request's
+   * activity on the TAC when it finishes.
+   */
+  private serve(
+    handler: (target: RequestTarget, request: FastifyRequest, reply: FastifyReply) => Promise<void>
+  ): (request: FastifyRequest, reply: FastifyReply) => Promise<void> {
+    return async (request, reply) => {
+      const entry = this.requestTargets.get(request)!;
+      try {
+        await handler(entry.target, request, reply);
+      } finally {
+        this.requestTargets.delete(request);
+        entry.release();
+      }
+    };
+  }
+
+  /**
+   * Whether a WebSocket upgrade's signature is valid for `authToken`.
+   *
+   * Query parameters are passed to the validator as params, as on single-tenant
+   * servers. A multi-tenant server also accepts a signature over the full
+   * URL with its query string, the scheme Twilio uses for other GET requests,
+   * so the `accountSid` it adds validates either way.
+   */
+  private isValidWebSocketSignature(
+    request: FastifyRequest,
+    host: string,
+    authToken: string,
+    acceptFullUrl: boolean
+  ): boolean {
+    const signature = request.headers['x-twilio-signature'] as string;
+    const wsProto = this.getForwardedProto(request) === 'https' ? 'wss' : 'ws';
+    // Twilio signs the URL as it requested it. `URL`, and so `validateRequest`,
+    // would lowercase the host and re-encode the path and query.
+    const rawUrl = `${wsProto}://${host}${request.url}`;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return false;
+    }
+    const params: Record<string, string> = {};
+    parsed.searchParams.forEach((value, key) => {
+      params[key] = value;
+    });
+    const url = parsed.origin + parsed.pathname;
+
+    return (
+      twilio.validateRequest(authToken, signature, url, params) ||
+      (acceptFullUrl &&
+        (signatureMatches(authToken, signature, rawUrl) ||
+          twilio.validateRequest(authToken, signature, rawUrl, {})))
+    );
+  }
+
+  /** Hand an accepted socket to a voice channel, keeping its TAC busy until it closes. */
+  private connectVoiceSocket(socket: WebSocket, tac: TAC, voiceChannel: VoiceChannel): void {
+    const release = tac.trackActivity();
+    socket.once('close', release);
+    if (socket.readyState === socket.CLOSED) release();
+    voiceChannel.handleWebSocketConnection(socket);
+  }
+
+  /**
+   * `preValidation` for the voice WebSocket route. @fastify/websocket upgrades
+   * only in the route handler, so a reply sent here refuses the handshake with
+   * an HTTP status and the socket is never opened. On success the tenant's TAC
+   * and voice channel are kept for the handler.
+   */
+  private async authorizeWebSocket(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+    const outcome = await this.checkWebSocket(request);
+    if (typeof outcome === 'number') {
+      await reply.code(outcome).send(REFUSAL_BODIES[outcome]);
+      return;
+    }
+    this.socketTargets.set(request, outcome);
+  }
+
+  /** The TAC and voice channel a WebSocket upgrade is for, or the status to refuse it with. */
+  private async checkWebSocket(
+    request: FastifyRequest
+  ): Promise<{ tac: TAC; voiceChannel: VoiceChannel } | 403 | 500 | 503> {
+    try {
+      return await this.findSocketTarget(request);
+    } catch (err) {
+      const query = request.query as Record<string, unknown> | undefined;
+      const sid = this.single ? undefined : query?.accountSid;
+      const accountSid = typeof sid === 'string' && ACCOUNT_SID_PATTERN.test(sid) ? sid : undefined;
+      this.fastify.log.error({ accountSid, ...errorLogFields(err) }, 'WebSocket connection failed');
+      return 500;
+    }
+  }
+
+  private async findSocketTarget(
+    request: FastifyRequest
+  ): Promise<{ tac: TAC; voiceChannel: VoiceChannel } | 403 | 503> {
+    const host = this.getForwardedHost(request);
+    if (!host) {
+      this.fastify.log.warn('WebSocket connection rejected: missing host header');
+      return 403;
+    }
+
+    if (this.single) {
+      if (!request.headers['x-twilio-signature']) {
+        this.fastify.log.warn('WebSocket connection rejected: missing signature');
+        return 403;
+      }
+      const { tac, voiceChannel } = this.single;
+      if (!this.isValidWebSocketSignature(request, host, tac.getConfig().authToken, false)) {
+        this.fastify.log.warn(
+          { url: request.url.split('?')[0], hasSignature: true },
+          'WebSocket connection rejected: invalid Twilio signature'
+        );
+        return 403;
+      }
+      if (!voiceChannel) {
+        this.fastify.log.error('WebSocket connection rejected: no voice channel');
+        return 503;
+      }
+      return { tac, voiceChannel };
+    }
+
+    const query = request.query as Record<string, unknown> | undefined;
+    const accountSid = typeof query?.accountSid === 'string' ? query.accountSid : undefined;
+    if (!accountSid || !ACCOUNT_SID_PATTERN.test(accountSid)) {
+      this.fastify.log.warn('WebSocket connection rejected: missing or invalid accountSid');
+      return 403;
+    }
+    if (!request.headers['x-twilio-signature']) {
+      this.fastify.log.warn({ accountSid }, 'WebSocket connection rejected: missing signature');
+      return 403;
+    }
+
+    const verify = memoized(authToken =>
+      this.isValidWebSocketSignature(request, host, authToken, true)
+    );
+    const tac = await this.lookUpTenant(accountSid, verify);
+    if (tac === 'unavailable' || tac === 'wrong-account') return 503;
+    if (!tac && !verify.rejected) {
+      this.fastify.log.warn({ accountSid }, 'WebSocket connection rejected: unknown account');
+      return 403;
+    }
+    if (!tac || !verify(tac.getConfig().authToken)) {
+      this.fastify.log.warn(
+        { accountSid, hasSignature: true },
+        'WebSocket connection rejected: invalid Twilio signature'
+      );
+      return 403;
+    }
+    const voiceChannel = tac.getChannel<VoiceChannel>('voice');
+    const mismatch = this.mismatchedVoicePath(tac);
+    if (!voiceChannel || mismatch) {
+      this.fastify.log.error(
+        { accountSid, field: mismatch },
+        'WebSocket for a tenant whose voice channel is missing or misconfigured'
+      );
+      return 503;
+    }
+    tac.enableAccountSidInCallbackUrls();
+    tac.tagLogsWithAccountSid();
+    return { tac, voiceChannel };
   }
 
   /**
    * Setup routes
    */
   private async setupRoutes(): Promise<void> {
-    const validateSignature = {
+    const authorize = {
       preHandler: async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
-        await this.validateRequestSignature(request, reply);
+        await this.authorizeRequest(request, reply);
       },
+      ...(!this.single && {
+        errorHandler: (error: FastifyError, request: FastifyRequest, reply: FastifyReply): void => {
+          const reason = bodyParserRejection(error);
+          if (!reason) {
+            void reply.send(error);
+            return;
+          }
+          this.fastify.log.warn({ path: requestPath(request.url) }, reason.message);
+          void reply.code(reason.status).send({ error: reason.message });
+        },
+      }),
     };
 
-    // Conversation Orchestrator webhook — fan out to all enabled channels
-    if (this.webhookChannels.length > 0) {
+    // Conversation Orchestrator webhook — fan out to all enabled channels.
+    // Multi-tenant registers it unconditionally: channels are per tenant.
+    if (!this.single || this.single.webhookChannels.length > 0) {
       this.fastify.post(
         this.config.webhookPaths.conversation || '/webhook',
-        validateSignature,
-        async (request: FastifyRequest, reply: FastifyReply) => {
+        authorize,
+        this.serve(async (target, request, reply) => {
           const rawHeader = request.headers['i-twilio-idempotency-token'];
           const idempotencyToken = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
 
           // Fan out to all channels
-          for (const channel of this.webhookChannels) {
-            channel.processWebhook(request.body, idempotencyToken).catch((err: unknown) => {
-              this.fastify.log.error(
-                { err, channel: channel.channelType },
-                'Webhook processing error'
-              );
-            });
+          for (const channel of target.webhookChannels) {
+            const release = target.tac.trackActivity();
+            channel
+              .processWebhook(request.body, idempotencyToken)
+              .catch((err: unknown) => {
+                request.log.error(
+                  { ...errorLogFields(err), channel: channel.channelType },
+                  'Webhook processing error'
+                );
+              })
+              .finally(release);
           }
 
           await reply.code(200).send({ status: 'ok' });
-        }
+        })
       );
     }
 
     // Voice webhook (POST - Twilio calls this when an incoming call arrives)
     this.fastify.post(
       this.config.webhookPaths.twiml || '/twiml',
-      validateSignature,
-      async (request: FastifyRequest, reply: FastifyReply) => {
+      authorize,
+      this.serve(async (target, request, reply) => {
         try {
-          if (!this.voiceChannel) {
+          if (!target.voiceChannel) {
             await reply.code(500).send({ error: 'Voice channel not available' });
             return;
           }
 
-          const voiceChannel = this.voiceChannel;
+          const voiceChannel = target.voiceChannel;
 
           // Parse the Twilio webhook form into a framework-neutral TwiMLRequest
           // and hand it to the channel. The channel derives the WebSocket and
@@ -369,30 +949,25 @@ export class TACServer {
 
           await reply.type('application/xml').send(twiml);
         } catch (error) {
-          this.fastify.log.error(
-            'TwiML generation error: ' + (error instanceof Error ? error.message : String(error))
-          );
-          await reply.code(500).send({
-            error: 'Internal server error',
-            message: error instanceof Error ? error.message : String(error),
-          });
+          request.log.error(errorLogFields(error), 'TwiML generation error');
+          await reply.code(500).send(INTERNAL_ERROR_BODY);
         }
-      }
+      })
     );
 
     // ConversationRelay callback endpoint. Path lives on TACConfig because the
     // voice channel derives the action URL from it too.
     this.fastify.post(
-      this.tac.getConfig().voiceActionPath,
-      validateSignature,
-      async (request: FastifyRequest, reply: FastifyReply) => {
+      this.voicePaths.voiceActionPath,
+      authorize,
+      this.serve(async (target, request, reply) => {
         try {
-          if (!this.voiceChannel) {
+          if (!target.voiceChannel) {
             await reply.code(500).send({ error: 'Voice channel not available' });
             return;
           }
 
-          const voiceChannel = this.voiceChannel;
+          const voiceChannel = target.voiceChannel;
 
           // Pass the raw form data through; the active provider validates its
           // own callback shape. Parsing against ConversationRelay's schema here
@@ -403,13 +978,10 @@ export class TACServer {
 
           await reply.code(result.status).type(result.contentType).send(result.content);
         } catch (error) {
-          this.fastify.log.error(
-            'ConversationRelay callback error: ' +
-              (error instanceof Error ? error.message : String(error))
-          );
+          request.log.error(errorLogFields(error), 'ConversationRelay callback error');
           await reply.code(500).send({ error: 'Internal server error' });
         }
-      }
+      })
     );
 
     // One route per Twilio call callback — the route is the discriminator, so
@@ -428,27 +1000,24 @@ export class TACServer {
     for (const kind of CALL_EVENT_KINDS) {
       const handle = callEventHandlers[kind];
       this.fastify.post(
-        this.tac.getConfig().callEventPath(kind),
-        validateSignature,
-        async (request: FastifyRequest, reply: FastifyReply) => {
+        this.callEventPath(kind),
+        authorize,
+        this.serve(async (target, request, reply) => {
           try {
-            if (!this.voiceChannel) {
+            if (!target.voiceChannel) {
               await reply.code(500).send({ error: 'Voice channel not available' });
               return;
             }
 
             const formData = (request.body as Record<string, string>) ?? {};
-            const result = await handle(this.voiceChannel, formData);
+            const result = await handle(target.voiceChannel, formData);
 
             await reply.code(result.status).type(result.contentType).send(result.content);
           } catch (error) {
-            this.fastify.log.error(
-              `Call ${kind} callback error: ` +
-                (error instanceof Error ? error.message : String(error))
-            );
+            request.log.error(errorLogFields(error), `Call ${kind} callback error`);
             await reply.code(500).send({ error: 'Internal server error' });
           }
-        }
+        })
       );
     }
 
@@ -456,46 +1025,27 @@ export class TACServer {
     // channel derives the WebSocket URL from it too.
     await this.fastify.register(fastify => {
       fastify.get(
-        this.tac.getConfig().voiceWebsocketPath,
-        { websocket: true },
+        this.voicePaths.voiceWebsocketPath,
+        {
+          websocket: true,
+          preValidation: (request, reply) => this.authorizeWebSocket(request, reply),
+        },
         (socket: WebSocket, request: FastifyRequest) => {
-          const signature = request.headers['x-twilio-signature'] as string;
-          const authToken = this.tac.getConfig().authToken;
-
-          const proto = this.getForwardedProto(request);
-          const host = this.getForwardedHost(request);
-
-          if (!host) {
-            this.fastify.log.warn('WebSocket connection rejected: missing host header');
-            socket.close(1008, 'Invalid request');
-            return;
-          }
-
-          const wsProto = proto === 'https' ? 'wss' : 'ws';
-          const fullUrl = new URL(`${wsProto}://${host}${request.url}`);
-          const params: Record<string, string> = {};
-          fullUrl.searchParams.forEach((value, key) => {
-            params[key] = value;
-          });
-          const url = fullUrl.origin + fullUrl.pathname;
-
-          const isValid = twilio.validateRequest(authToken, signature, url, params);
-
-          if (!isValid) {
-            this.fastify.log.warn(
-              { url, hasSignature: !!signature },
-              'WebSocket connection rejected: invalid Twilio signature'
+          const { tac, voiceChannel } = this.socketTargets.get(request)!;
+          this.socketTargets.delete(request);
+          // Activity starts here, not in preValidation: a caller that hangs up
+          // during the lookup never reaches this handler.
+          try {
+            this.connectVoiceSocket(socket, tac, voiceChannel);
+          } catch (err) {
+            // @fastify/websocket's default handler would log the raw error.
+            const accountSid = this.single ? undefined : tac.getConfig().accountSid;
+            this.fastify.log.error(
+              { accountSid, ...errorLogFields(err) },
+              'WebSocket connection failed'
             );
-            socket.close(1008, 'Invalid signature');
-            return;
+            socket.close(1011, 'Service unavailable');
           }
-
-          if (!this.voiceChannel) {
-            socket.terminate();
-            return;
-          }
-
-          this.voiceChannel.handleWebSocketConnection(socket);
         }
       );
     });
@@ -504,9 +1054,9 @@ export class TACServer {
     if (this.config.webhookPaths.cintel) {
       this.fastify.post(
         this.config.webhookPaths.cintel,
-        validateSignature,
-        async (request: FastifyRequest, reply: FastifyReply) => {
-          if (!this.tac.isCintelEnabled()) {
+        authorize,
+        this.serve(async ({ tac }, request, reply) => {
+          if (!tac.isCintelEnabled()) {
             await reply.code(400).send({
               error: 'Conversation Intelligence is not enabled',
               message:
@@ -516,33 +1066,28 @@ export class TACServer {
           }
 
           try {
-            this.fastify.log.info('Processing Conversation Intelligence webhook');
-            const result = await this.tac.processCintelEvent(request.body);
+            request.log.info('Processing Conversation Intelligence webhook');
+            const result = await tac.processCintelEvent(request.body);
 
             if (result.success) {
               if (result.skipped) {
-                this.fastify.log.debug({ reason: result.skipReason }, 'CI event skipped');
+                request.log.debug({ reason: result.skipReason }, 'CI event skipped');
               } else {
-                this.fastify.log.info(
+                request.log.info(
                   { eventType: result.eventType, createdCount: result.createdCount },
                   'CI event processed'
                 );
               }
             } else {
-              this.fastify.log.error({ error: result.error }, 'CI event processing failed');
+              request.log.error({ error: result.error }, 'CI event processing failed');
             }
 
             await reply.send(result);
           } catch (error) {
-            this.fastify.log.error(
-              'CI webhook error: ' + (error instanceof Error ? error.message : String(error))
-            );
-            await reply.code(500).send({
-              success: false,
-              error: error instanceof Error ? error.message : String(error),
-            });
+            request.log.error(errorLogFields(error), 'CI webhook error');
+            await reply.code(500).send(INTERNAL_ERROR_BODY);
           }
-        }
+        })
       );
     }
   }
@@ -570,10 +1115,26 @@ export class TACServer {
       if (this.fastify.hasContentTypeParser('application/json')) {
         this.fastify.removeContentTypeParser('application/json');
       }
+      // Keep a leading byte-order mark: it is part of the bytes Twilio signed, and
+      // the JSON parser skips it.
+      const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
       this.fastify.addContentTypeParser(
         'application/json',
-        { parseAs: 'string' },
-        (request, body: string, done) => {
+        { parseAs: 'buffer' },
+        (request, buffer: Buffer, done) => {
+          let body: string;
+          try {
+            body = strictUtf8.decode(buffer);
+          } catch {
+            // Single-tenant keeps the lossy decode: the replaced bytes fail the
+            // bodySHA256 signature check, so the request still gets a 403.
+            if (!this.single) {
+              const error = new Error('Body is not valid UTF-8');
+              done(Object.assign(error, { statusCode: 400, code: INVALID_UTF8_BODY }), undefined);
+              return;
+            }
+            body = buffer.toString('utf8');
+          }
           (request as FastifyRequest & { rawBody?: string }).rawBody = body;
           void defaultJsonParser(request, body, done);
         }
@@ -592,8 +1153,14 @@ export class TACServer {
         // Wait for WebSocket connections to close naturally
         await this.waitForWebSocketsToClose();
 
-        // Shutdown TAC (cleans up channel state)
-        this.tac.shutdown();
+        if (this.single) {
+          // Shutdown TAC (cleans up channel state)
+          this.single.tac.shutdown();
+        } else {
+          // Tenant TACs belong to the app (or its createTACInstanceCache);
+          // only the process-wide analytics client is the server's to flush.
+          await shutdownAnalytics();
+        }
       });
 
       // Start Fastify server
@@ -608,13 +1175,12 @@ export class TACServer {
           port: this.config.port,
           conversation_webhook: this.config.webhookPaths.conversation,
           twiml_webhook: this.config.webhookPaths.twiml,
-          ws_websocket: this.tac.getConfig().voiceWebsocketPath,
-          conversation_relay_callback: this.tac.getConfig().voiceActionPath,
-          ...(this.voiceChannel && {
-            call_event_callbacks: CALL_EVENT_KINDS.map(kind =>
-              this.tac.getConfig().callEventPath(kind)
-            ),
+          ws_websocket: this.voicePaths.voiceWebsocketPath,
+          conversation_relay_callback: this.voicePaths.voiceActionPath,
+          ...((!this.single || this.single.voiceChannel) && {
+            call_event_callbacks: CALL_EVENT_KINDS.map(kind => this.callEventPath(kind)),
           }),
+          multi_tenant: !this.single,
           ...(this.config.webhookPaths.cintel && {
             cintel_webhook: this.config.webhookPaths.cintel,
           }),
@@ -685,4 +1251,38 @@ export class TACServer {
       throw error;
     }
   }
+}
+
+/** The SMS, RCS, Chat and WhatsApp channels registered on a TAC. */
+function registeredMessagingChannels(tac: TAC): MessagingChannel[] {
+  return MESSAGING_CHANNEL_TYPES.map(type => tac.getChannel<MessagingChannel>(type)).filter(
+    (channel): channel is MessagingChannel => channel != null
+  );
+}
+
+/** A tenant TAC's channels, in registration order. */
+function targetFor(tac: TAC): RequestTarget {
+  return {
+    tac,
+    voiceChannel: tac.getChannel<VoiceChannel>('voice'),
+    webhookChannels: tac.channels as (VoiceChannel | MessagingChannel)[],
+  };
+}
+
+/** The 400 or 415 a multi-tenant route answers for a body Fastify's parsers refused. */
+function bodyParserRejection(
+  error: FastifyError
+): { status: 400 | 415; message: string } | undefined {
+  if (error.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') {
+    return { status: 415, message: 'Unsupported Content-Type' };
+  }
+  if (
+    error.code === 'FST_ERR_CTP_INVALID_JSON_BODY' ||
+    error.code === 'FST_ERR_CTP_EMPTY_JSON_BODY' ||
+    error.code === INVALID_UTF8_BODY ||
+    (error instanceof SyntaxError && error.statusCode === 400)
+  ) {
+    return { status: 400, message: 'Invalid JSON body' };
+  }
+  return undefined;
 }

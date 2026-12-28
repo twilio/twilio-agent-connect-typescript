@@ -10,6 +10,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { logLevelFromEnv } from '../../../packages/core/src/lib/logger';
 import { configurationRoutes } from './routes/configurations';
 import { memoryStoreRoutes } from './routes/memory-stores';
 import { profileRoutes } from './routes/profiles';
@@ -22,7 +23,7 @@ const INDEX_HTML = path.join(__dirname, '..', 'templates', 'index.html');
 export function buildApp(): FastifyInstance {
   const app = Fastify({
     logger: {
-      level: process.env.TWILIO_LOG_LEVEL?.toLowerCase() ?? 'info',
+      level: logLevelFromEnv(),
       serializers: { err: serializeError },
     },
   });

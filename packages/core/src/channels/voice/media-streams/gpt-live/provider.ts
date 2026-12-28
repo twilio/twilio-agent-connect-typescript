@@ -343,8 +343,7 @@ export class GPTLiveProvider extends MediaStreamsOpenAIProvider<CallState> {
     ws.on('close', () => {
       this.logger.info({ conversation_id: conversationId }, 'Media stream WebSocket closed');
       if (conversationId !== null) {
-        trackEvent('Websocket Disconnected', {
-          account_sid: this.tacConfig.accountSid,
+        trackEvent('Websocket Disconnected', this.tacConfig, {
           channel: 'voice',
           conversation_id: conversationId,
           provider: this.providerId,
@@ -397,8 +396,7 @@ export class GPTLiveProvider extends MediaStreamsOpenAIProvider<CallState> {
       session.metadata.streamSid = message.streamSid;
       session.metadata.transcript = [];
 
-      trackEvent('Conversation Initialized', {
-        account_sid: this.tacConfig.accountSid,
+      trackEvent('Conversation Initialized', this.tacConfig, {
         channel: 'voice',
         conversation_id: conversationId,
         provider: this.providerId,

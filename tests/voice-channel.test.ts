@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createTestTAC } from './helpers/tac';
 import { assertNoResidualState } from './helpers/voice-invariants';
 import {
+  ConversationRelayProvider,
   VoiceChannel,
   TAC,
   TACConfig,
@@ -316,6 +317,90 @@ describe('VoiceChannel', () => {
 
       expect(twiml).toContain('url="wss://example.com/ws"');
       expect(twiml).toContain('conversationConfiguration=');
+    });
+
+    describe('dialed-number allowlist', () => {
+      const captureErrors = (voiceChannel: VoiceChannel) => {
+        const errors: Array<{ error: Error; context?: Record<string, unknown> }> = [];
+        voiceChannel.on('error', ({ error, context }) => {
+          errors.push({ error, context });
+        });
+        return errors;
+      };
+
+      it('rejects a call to a phone number outside phoneNumbers and reports it', async () => {
+        const tac = await createTestTAC(getVoiceConfig());
+        const create = vi.spyOn(tac.getConversationClient()!, 'createOrReuseConversation');
+        const voiceChannel = new VoiceChannel(tac);
+        const customizer = vi.fn().mockResolvedValue({});
+        voiceChannel.onInboundCallTwiml(customizer);
+        const errors = captureErrors(voiceChannel);
+
+        const twiml = await voiceChannel.handleIncomingCall({
+          callSid: 'CA_UNCONF',
+          from: '+15559876543',
+          to: '+15555555551',
+        });
+
+        expect(twiml).toContain('<Reject/>');
+        expect(twiml).not.toContain('<Connect');
+        expect(create).not.toHaveBeenCalled();
+        expect(customizer).not.toHaveBeenCalled();
+        expect(errors).toHaveLength(1);
+        expect(errors[0]!.error.name).toBe('UnconfiguredAgentAddressError');
+        expect(errors[0]!.context).toMatchObject({
+          call_sid: 'CA_UNCONF',
+          channel: 'VOICE',
+          dropped_inbound: true,
+        });
+        expect(JSON.stringify(errors[0]!.context)).not.toContain('+15555555551');
+      });
+
+      it('accepts a call to a non-default configured number', async () => {
+        const tac = await createTestTAC({
+          ...getVoiceConfig(),
+          phoneNumbers: ['+15551234567', '+15555555550'],
+        });
+        vi.spyOn(tac.getConversationClient()!, 'createOrReuseConversation').mockResolvedValue({
+          conversation: { id: 'conv_ok' },
+          reused: false,
+        } as any);
+        const voiceChannel = new VoiceChannel(tac);
+        const errors = captureErrors(voiceChannel);
+
+        const twiml = await voiceChannel.handleIncomingCall({
+          callSid: 'CA_OK',
+          from: '+15559876543',
+          to: '+15555555550',
+        });
+
+        expect(twiml).toContain('<ConversationRelay');
+        expect(twiml).not.toContain('<Reject');
+        expect(errors).toHaveLength(0);
+      });
+
+      it.each(['sip:agent@example.sip.twilio.com', 'client:agent', 'SIP:agent@example.com'])(
+        'does not check a %s call against phoneNumbers',
+        async to => {
+          const tac = await createTestTAC(getVoiceConfig());
+          vi.spyOn(tac.getConversationClient()!, 'createOrReuseConversation').mockResolvedValue({
+            conversation: { id: 'conv_sip' },
+            reused: false,
+          } as any);
+          const voiceChannel = new VoiceChannel(tac);
+          const errors = captureErrors(voiceChannel);
+
+          const twiml = await voiceChannel.handleIncomingCall({
+            callSid: 'CA_SIP',
+            from: '+15559876543',
+            to,
+          });
+
+          expect(twiml).toContain('<ConversationRelay');
+          expect(twiml).not.toContain('<Reject');
+          expect(errors).toHaveLength(0);
+        }
+      );
     });
 
     describe('conversation pre-create', () => {
@@ -2658,6 +2743,109 @@ describe('VoiceChannel', () => {
       expect(capturedSignals[0].aborted).toBe(true);
     });
 
+    describe('reply after the turn is aborted', () => {
+      const emit = (ws: { _emit: (e: string, b: Buffer) => void }, msg: object) =>
+        ws._emit('message', Buffer.from(JSON.stringify(msg)));
+      const prompt = (voicePrompt: string) => ({
+        type: 'prompt',
+        voicePrompt,
+        lang: 'en-US',
+        last: true,
+      });
+      const sentTokens = (ws: { send: { mock: { calls: any[][] } } }) =>
+        ws.send.mock.calls
+          .map(call => JSON.parse(call[0] as string))
+          .filter(frame => frame.type === 'text')
+          .map(frame => frame.token as string);
+
+      it('does not auto-send a reply the caller interrupted', async () => {
+        const { tac, mockWs } = await setupForInterrupt();
+        let finish!: () => void;
+        const thinking = new Promise<void>(resolve => (finish = resolve));
+        const calls: string[] = [];
+        tac.onMessageReady(async ({ message }) => {
+          calls.push(message);
+          await thinking;
+          return `Reply to ${message}`;
+        });
+
+        emit(mockWs, prompt('Book a flight'));
+        await vi.waitFor(() => expect(calls).toEqual(['Book a flight']));
+
+        emit(mockWs, { type: 'interrupt', utteranceUntilInterrupt: 'Okay,' });
+        emit(mockWs, prompt('Actually, cancel that'));
+        finish();
+
+        await vi.waitFor(() => expect(calls).toEqual(['Book a flight', 'Actually, cancel that']));
+        await vi.waitFor(() =>
+          expect(sentTokens(mockWs)).toContain('Reply to Actually, cancel that')
+        );
+        expect(sentTokens(mockWs)).not.toContain('Reply to Book a flight');
+      });
+
+      it('auto-sends a reply that was not interrupted', async () => {
+        const { tac, mockWs } = await setupForInterrupt();
+        tac.onMessageReady(({ message }) => `Reply to ${message}`);
+
+        emit(mockWs, prompt('Book a flight'));
+
+        await vi.waitFor(() => expect(sentTokens(mockWs)).toContain('Reply to Book a flight'));
+      });
+
+      it('does not auto-send or report an error after the caller hangs up', async () => {
+        const { tac, voiceChannel, mockWs } = await setupForInterrupt();
+        let finish!: () => void;
+        const thinking = new Promise<void>(resolve => (finish = resolve));
+        let returned = false;
+        tac.onMessageReady(async ({ message }) => {
+          await thinking;
+          returned = true;
+          return `Reply to ${message}`;
+        });
+        const errorSpy = vi.spyOn(tac.logger, 'error');
+        const onError = vi.fn();
+        voiceChannel.on('error', onError);
+
+        emit(mockWs, prompt('Book a flight'));
+        await new Promise(resolve => setTimeout(resolve, 10));
+        for (const handler of mockWs._handlers['close'] ?? []) handler(1000, Buffer.from(''));
+        const sendsAtHangUp = mockWs.send.mock.calls.length;
+        finish();
+
+        await vi.waitFor(() => expect(returned).toBe(true));
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(mockWs.send.mock.calls.length).toBe(sendsAtHangUp);
+        expect(errorSpy).not.toHaveBeenCalled();
+        expect(onError).not.toHaveBeenCalled();
+        assertNoResidualState(voiceChannel, 'CHinterrupt_test');
+      });
+
+      it('skips the callback when the turn is interrupted before it runs', async () => {
+        const { tac, voiceChannel, mockWs } = await setupForInterrupt();
+        let memoryReady!: () => void;
+        const memory = new Promise<undefined>(resolve => (memoryReady = () => resolve(undefined)));
+        const memorySpy = vi
+          .spyOn(voiceChannel, 'retrieveMemoryInternal')
+          .mockReturnValueOnce(memory);
+        const calls: string[] = [];
+        tac.onMessageReady(({ message }) => {
+          calls.push(message);
+          return `Reply to ${message}`;
+        });
+
+        emit(mockWs, prompt('Book a flight'));
+        await vi.waitFor(() => expect(memorySpy).toHaveBeenCalled());
+        emit(mockWs, { type: 'interrupt', utteranceUntilInterrupt: '' });
+        memoryReady();
+        emit(mockWs, prompt('Actually, cancel that'));
+
+        await vi.waitFor(() =>
+          expect(sentTokens(mockWs)).toContain('Reply to Actually, cancel that')
+        );
+        expect(calls).toEqual(['Actually, cancel that']);
+      });
+    });
+
     it('should only treat a prompt as a turn when last is true or missing', async () => {
       const { tac, mockWs } = await setupForInterrupt();
 
@@ -2700,6 +2888,206 @@ describe('VoiceChannel', () => {
 
       expect(voiceChannel.hasActiveStreamTask('CHinterrupt_test' as any)).toBe(false);
     });
+  });
+
+  describe('call direction', () => {
+    // TAC places outbound calls through the REST API, which Twilio reports as
+    // `outbound-api`; every other direction is treated as inbound.
+    it.each([
+      ['inbound', '+15555550100'],
+      ['outbound-api', '+15555550199'],
+    ])('picks the customer address for a %s call', (direction, expected) => {
+      const setup = {
+        type: 'setup' as const,
+        sessionId: 'sess_direction',
+        callSid: 'CA_direction',
+        from: '+15555550100',
+        to: '+15555550199',
+        direction,
+        callType: 'PSTN',
+        callStatus: 'in-progress',
+        accountSid: 'ACtest123',
+      };
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      expect((ConversationRelayProvider as any).customerAddress(setup)).toBe(expected);
+    });
+  });
+
+  describe('customer address', () => {
+    const connectCall = async (direction: string, participants: unknown[]) => {
+      const tac = await createTestTAC({
+        accountSid: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+        authToken: 'test_token',
+        apiKey: 'SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+        apiSecret: 'test_secret',
+        phoneNumber: '+15555550100',
+        conversationConfigurationId: 'conv_configuration_01kbjqhn79f0fvwfsxqzd5nqhd',
+      });
+      const voiceChannel = new VoiceChannel(tac);
+      vi.spyOn(tac.getConversationClient(), 'listConversations').mockResolvedValue([
+        { id: 'CHcaller_test', status: 'ACTIVE' },
+      ] as any);
+      vi.spyOn(tac.getConversationClient(), 'listParticipants').mockResolvedValue(
+        participants as any
+      );
+      tac.registerChannel(voiceChannel);
+
+      const handlers: Record<string, ((...args: any[]) => void)[]> = {};
+      const mockWs = {
+        on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+          (handlers[event] ??= []).push(handler);
+        }),
+        send: vi.fn(),
+        close: vi.fn(),
+        readyState: 1,
+      };
+      const emit = (message: unknown) =>
+        handlers.message?.forEach(h => h(Buffer.from(JSON.stringify(message))));
+
+      voiceChannel.handleWebSocketConnection(mockWs as any);
+      emit({
+        type: 'setup',
+        sessionId: 'sess_caller',
+        callSid: 'CA_caller',
+        from: '+15555550100',
+        to: '+15555550199',
+        direction,
+        callType: 'PSTN',
+        callStatus: 'in-progress',
+        accountSid: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+      });
+      emit({ type: 'prompt', voicePrompt: 'Hello', last: true });
+      await new Promise(resolve => setTimeout(resolve, 50));
+
+      return voiceChannel.getConversationSession('CHcaller_test' as any);
+    };
+
+    it.each([
+      ['inbound', '+15555550100'],
+      ['outbound-api', '+15555550199'],
+    ])(
+      'falls back to the %s customer address when CO has no voice customer',
+      async (direction, expected) => {
+        const session = await connectCall(direction, []);
+        expect(session?.authorInfo?.address).toBe(expected);
+      }
+    );
+
+    it('prefers the CO voice customer address', async () => {
+      const session = await connectCall('outbound-api', [
+        {
+          type: 'CUSTOMER',
+          profileId: 'mem_profile_test',
+          addresses: [{ channel: 'VOICE', address: '+15555550123' }],
+        },
+      ]);
+      expect(session?.authorInfo?.address).toBe('+15555550123');
+    });
+  });
+
+  describe('agent resolution', () => {
+    const DEFAULT = '+15551234567';
+    const OTHER = '+15555555550';
+    const UNCONFIGURED = '+15555555551';
+    const agentOn = (address: string) => ({
+      id: `PA_${address}`,
+      type: 'AI_AGENT',
+      addresses: [{ channel: 'VOICE', address }],
+    });
+
+    const connectCall = async (
+      setup: { from: string; to: string; direction?: string },
+      participants: unknown[] = [agentOn(DEFAULT), agentOn(OTHER), agentOn(UNCONFIGURED)]
+    ) => {
+      const tac = await createTestTAC({
+        accountSid: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+        authToken: 'test_token',
+        apiKey: 'SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+        apiSecret: 'test_secret',
+        phoneNumber: DEFAULT,
+        phoneNumbers: [DEFAULT, OTHER],
+        conversationConfigurationId: 'conv_configuration_01kbjqhn79f0fvwfsxqzd5nqhd',
+      });
+      const voiceChannel = new VoiceChannel(tac);
+      vi.spyOn(tac.getConversationClient(), 'listConversations').mockResolvedValue([
+        { id: 'CHagent_test', status: 'ACTIVE' },
+      ] as any);
+      vi.spyOn(tac.getConversationClient(), 'listParticipants').mockResolvedValue(
+        participants as any
+      );
+      tac.registerChannel(voiceChannel);
+
+      const handlers: Record<string, ((...args: any[]) => void)[]> = {};
+      const mockWs = {
+        on: vi.fn((event: string, handler: (...args: any[]) => void) => {
+          (handlers[event] ??= []).push(handler);
+        }),
+        send: vi.fn(),
+        close: vi.fn(),
+        readyState: 1,
+      };
+      const emit = (message: unknown) =>
+        handlers.message?.forEach(h => h(Buffer.from(JSON.stringify(message))));
+
+      voiceChannel.handleWebSocketConnection(mockWs as any);
+      emit({
+        type: 'setup',
+        sessionId: 'sess_agent',
+        callSid: 'CA_agent',
+        direction: 'inbound',
+        callType: 'PSTN',
+        callStatus: 'in-progress',
+        accountSid: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+        ...setup,
+      });
+      emit({ type: 'prompt', voicePrompt: 'Hello', last: true });
+      await new Promise(resolve => setTimeout(resolve, 50));
+
+      return voiceChannel.getConversationSession('CHagent_test' as any);
+    };
+
+    it('resolves the agent on the dialed configured number', async () => {
+      const session = await connectCall({ from: '+15559876543', to: OTHER });
+      expect(session?.aiAgentInfo).toEqual({ address: OTHER, participantId: `PA_${OTHER}` });
+    });
+
+    it('uses the dialed number when the agent owns several VOICE addresses', async () => {
+      const session = await connectCall({ from: '+15559876543', to: OTHER }, [
+        {
+          id: 'PA_multi',
+          type: 'AI_AGENT',
+          addresses: [
+            { channel: 'VOICE', address: DEFAULT },
+            { channel: 'VOICE', address: OTHER },
+          ],
+        },
+      ]);
+      expect(session?.aiAgentInfo).toEqual({ address: OTHER, participantId: 'PA_multi' });
+    });
+
+    it('resolves the agent on the caller ID for an outbound call', async () => {
+      const session = await connectCall({
+        from: OTHER,
+        to: '+15559876543',
+        direction: 'outbound-api',
+      });
+      expect(session?.aiAgentInfo?.address).toBe(OTHER);
+    });
+
+    it('leaves the agent unresolved for an unconfigured dialed number', async () => {
+      const session = await connectCall({ from: '+15559876543', to: UNCONFIGURED });
+      expect(session).toBeDefined();
+      expect(session?.aiAgentInfo).toBeUndefined();
+    });
+
+    it.each(['sip:agent@example.com', 'client:agent', 'SIP:agent@example.com'])(
+      'looks up the agent on the default number for %s',
+      async to => {
+        const session = await connectCall({ from: '+15559876543', to });
+        expect(session?.aiAgentInfo?.address).toBe(DEFAULT);
+      }
+    );
   });
 
   describe('ConversationRelay attribute emission', () => {

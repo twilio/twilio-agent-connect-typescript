@@ -3,6 +3,7 @@ import { createTestTAC } from './helpers/tac';
 import { TAC, TACConfig, SMSChannel, RCSChannel, VoiceChannel } from '@twilio/tac-core';
 import { TACServer } from '@twilio/tac-server';
 import WebSocket from 'ws';
+import { handshakeStatus } from './helpers/websocket';
 
 // Mock twilio module - use vi.hoisted since vi.mock is hoisted to top of file
 const { mockValidateRequest, mockValidateRequestWithBody } = vi.hoisted(() => ({
@@ -27,7 +28,11 @@ vi.mock('twilio', () => {
 
 // Use different ports for parallel test execution
 let testPort = 4000;
-const getNextPort = () => testPort++;
+// fetch refuses port 4045 (on its blocked-port list)
+const getNextPort = () => {
+  if (testPort === 4045) testPort++;
+  return testPort++;
+};
 
 describe('TACServer Webhook Validation', () => {
   const getTestConfig = () => ({
@@ -376,7 +381,7 @@ describe('TACServer Webhook Validation', () => {
 
     const jsonBody = '{"key":"value","number":42}';
 
-    await fetch(`http://localhost:${currentPort}/webhook?bodySHA256=abc123`, {
+    const response = await fetch(`http://localhost:${currentPort}/webhook?bodySHA256=abc123`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -385,12 +390,89 @@ describe('TACServer Webhook Validation', () => {
       body: jsonBody,
     });
 
+    expect(response.status).toBe(200);
     expect(mockValidateRequestWithBody).toHaveBeenCalledWith(
       'test_token_123',
       'test-sig',
       expect.stringContaining('/webhook?bodySHA256=abc123'),
       jsonBody
     );
+    expect(mockValidateRequest).not.toHaveBeenCalled();
+  });
+
+  it('signs a JSON body with its leading byte-order mark', async () => {
+    mockValidateRequestWithBody.mockReturnValue(true);
+    server = new TACServer(tac, { development: true, port: currentPort });
+    await server.start();
+
+    const jsonBody = '\uFEFF{"key":"value"}';
+    const response = await fetch(`http://localhost:${currentPort}/webhook?bodySHA256=abc123`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Twilio-Signature': 'test-sig' },
+      body: jsonBody,
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockValidateRequestWithBody).toHaveBeenCalledWith(
+      'test_token_123',
+      'test-sig',
+      expect.stringContaining('/webhook?bodySHA256=abc123'),
+      jsonBody
+    );
+  });
+
+  it('should reject a JSON body without a bodySHA256 query parameter', async () => {
+    mockValidateRequest.mockReturnValue(true);
+    mockValidateRequestWithBody.mockReturnValue(true);
+
+    server = new TACServer(tac, {
+      development: true,
+      port: currentPort,
+    });
+
+    await server.start();
+
+    const response = await fetch(`http://localhost:${currentPort}/webhook`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Twilio-Signature': 'test-sig',
+      },
+      body: '{"key":"value"}',
+    });
+
+    expect(response.status).toBe(403);
+    expect(mockValidateRequest).not.toHaveBeenCalled();
+    expect(mockValidateRequestWithBody).not.toHaveBeenCalled();
+  });
+
+  it('should validate a form-encoded body as signed parameters', async () => {
+    mockValidateRequest.mockReturnValue(true);
+
+    server = new TACServer(tac, {
+      development: true,
+      port: currentPort,
+    });
+
+    await server.start();
+
+    const response = await fetch(`http://localhost:${currentPort}/webhook?bodySHA256=abc123`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'X-Twilio-Signature': 'test-sig',
+      },
+      body: 'From=%2B15551234567&Body=Hello',
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockValidateRequest).toHaveBeenCalledWith(
+      'test_token_123',
+      'test-sig',
+      expect.stringContaining('/webhook?bodySHA256=abc123'),
+      { From: '+15551234567', Body: 'Hello' }
+    );
+    expect(mockValidateRequestWithBody).not.toHaveBeenCalled();
   });
 });
 
@@ -414,6 +496,7 @@ describe('TACServer idempotency token', () => {
     mockValidateRequest.mockReset();
     mockValidateRequestWithBody.mockReset();
     mockValidateRequest.mockReturnValue(true);
+    mockValidateRequestWithBody.mockReturnValue(true);
 
     currentPort = getNextPort();
 
@@ -443,7 +526,7 @@ describe('TACServer idempotency token', () => {
 
     await server.start();
 
-    await fetch(`http://localhost:${currentPort}/webhook`, {
+    await fetch(`http://localhost:${currentPort}/webhook?bodySHA256=test`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -473,7 +556,7 @@ describe('TACServer idempotency token', () => {
 
     await server.start();
 
-    await fetch(`http://localhost:${currentPort}/webhook`, {
+    await fetch(`http://localhost:${currentPort}/webhook?bodySHA256=test`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -513,6 +596,7 @@ describe('TACServer messaging channel auto-discovery', () => {
     mockValidateRequest.mockReset();
     mockValidateRequestWithBody.mockReset();
     mockValidateRequest.mockReturnValue(true);
+    mockValidateRequestWithBody.mockReturnValue(true);
     currentPort = getNextPort();
 
     const config = new TACConfig(getTestConfig());
@@ -544,7 +628,7 @@ describe('TACServer messaging channel auto-discovery', () => {
 
     await server.start();
 
-    await fetch(`http://localhost:${currentPort}/webhook`, {
+    await fetch(`http://localhost:${currentPort}/webhook?bodySHA256=test`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -628,7 +712,7 @@ describe('TACServer registers channels passed to it', () => {
     ]);
 
   const postWebhook = (port: number, body: unknown) =>
-    fetch(`http://localhost:${port}/webhook`, {
+    fetch(`http://localhost:${port}/webhook?bodySHA256=test`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -711,6 +795,36 @@ describe('TACServer registers channels passed to it', () => {
         expect.objectContaining({ message: 'Hi', channel: 'voice' })
       );
     });
+  });
+
+  it('rejects single-tenant channels built for another TAC', async () => {
+    const other = await createTestTAC(new TACConfig(getTestConfig()));
+
+    expect(() => new TACServer(tac, { voiceChannel: new VoiceChannel(other) })).toThrow(
+      'Channel was built for another TAC instance'
+    );
+    expect(() => new TACServer(tac, { messagingChannels: [new SMSChannel(other)] })).toThrow(
+      'Channel was built for another TAC instance'
+    );
+    other.shutdown();
+  });
+
+  it('leaves TAC unchanged when a later channel was built for another TAC', async () => {
+    const other = await createTestTAC(new TACConfig(getTestConfig()));
+    const original = new VoiceChannel(tac);
+    tac.registerChannel(original);
+    const originalShutdown = vi.spyOn(original, 'shutdown');
+
+    expect(
+      () =>
+        new TACServer(tac, {
+          voiceChannel: new VoiceChannel(tac),
+          messagingChannels: [new SMSChannel(other)],
+        })
+    ).toThrow('Channel was built for another TAC instance');
+    expect(tac.getChannel('voice')).toBe(original);
+    expect(originalShutdown).not.toHaveBeenCalled();
+    other.shutdown();
   });
 
   it('does not shut down a channel that was also registered with tac.registerChannel()', async () => {
@@ -852,7 +966,7 @@ describe('TACServer voice TwiML', () => {
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
-      body: 'From=%2B15551234567&To=%2B15559876543&CallSid=CA123',
+      body: 'From=%2B15559876543&To=%2B15551234567&CallSid=CA123',
     });
 
     const text = await resp.text();
@@ -930,6 +1044,7 @@ describe('TACServer call event routes', () => {
     mockValidateRequest.mockReset();
     mockValidateRequestWithBody.mockReset();
     mockValidateRequest.mockReturnValue(true);
+    mockValidateRequestWithBody.mockReturnValue(true);
 
     currentPort = getNextPort();
 
@@ -1357,6 +1472,53 @@ describe('TACServer WebSocket signature validation', () => {
     tac.shutdown();
   });
 
+  it('should refuse the handshake with 503 when no voice channel is registered', async () => {
+    mockValidateRequest.mockReturnValue(true);
+    const smsOnly = await createTestTAC(new TACConfig(getTestConfig()));
+    smsOnly.registerChannel(new SMSChannel(smsOnly));
+    server = new TACServer(smsOnly, { development: true, port: currentPort });
+    await server.start();
+
+    const ws = new WebSocket(`ws://localhost:${currentPort}/ws`, {
+      headers: { 'X-Twilio-Signature': 'valid-signature' },
+    });
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 503,
+      body: { error: 'Service unavailable' },
+    });
+    smsOnly.shutdown();
+  });
+
+  it('should refuse a missing signature without checking it', async () => {
+    server = new TACServer(tac, { development: true, port: currentPort });
+    await server.start();
+
+    const ws = new WebSocket(`ws://localhost:${currentPort}/ws`);
+    expect((await handshakeStatus(ws)).status).toBe(403);
+    expect(mockValidateRequest).not.toHaveBeenCalled();
+  });
+
+  it('should log and refuse with 500 when the signature check throws', async () => {
+    mockValidateRequest.mockImplementation(() => {
+      throw new Error('secret detail');
+    });
+    server = new TACServer(tac, { development: true, port: currentPort });
+    const logError = vi.spyOn(server.fastify.log, 'error');
+    await server.start();
+
+    const ws = new WebSocket(`ws://localhost:${currentPort}/ws`, {
+      headers: { 'x-twilio-signature': 'any' },
+    });
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 500,
+      body: { error: 'Internal server error' },
+    });
+    expect(logError).toHaveBeenCalledWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      'WebSocket connection failed'
+    );
+  });
+
   it('should reject WebSocket without X-Twilio-Signature', async () => {
     mockValidateRequest.mockReturnValue(false);
 
@@ -1369,12 +1531,10 @@ describe('TACServer WebSocket signature validation', () => {
 
     const ws = new WebSocket(`ws://localhost:${currentPort}/ws`);
 
-    const closeCode = await new Promise<number>((resolve, reject) => {
-      ws.on('close', (code: number) => resolve(code));
-      ws.on('error', (err: Error) => reject(err));
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 403,
+      body: { error: 'Invalid webhook signature' },
     });
-
-    expect(closeCode).toBe(1008);
   });
 
   it('should reject WebSocket with invalid Twilio signature', async () => {
@@ -1391,12 +1551,10 @@ describe('TACServer WebSocket signature validation', () => {
       headers: { 'X-Twilio-Signature': 'invalid-signature' },
     });
 
-    const closeCode = await new Promise<number>((resolve, reject) => {
-      ws.on('close', (code: number) => resolve(code));
-      ws.on('error', (err: Error) => reject(err));
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 403,
+      body: { error: 'Invalid webhook signature' },
     });
-
-    expect(closeCode).toBe(1008);
   });
 
   it('should accept WebSocket with valid Twilio signature', async () => {
@@ -1496,12 +1654,10 @@ describe('TACServer WebSocket signature validation', () => {
       },
     });
 
-    const closeCode = await new Promise<number>((resolve, reject) => {
-      ws.on('close', (code: number) => resolve(code));
-      ws.on('error', (err: Error) => reject(err));
+    expect(await handshakeStatus(ws)).toEqual({
+      status: 403,
+      body: { error: 'Invalid webhook signature' },
     });
-
-    expect(closeCode).toBe(1008);
   });
 });
 
@@ -1525,6 +1681,7 @@ describe('TACServer webhookPaths.messaging deprecation', () => {
     mockValidateRequest.mockReset();
     mockValidateRequestWithBody.mockReset();
     mockValidateRequest.mockReturnValue(true);
+    mockValidateRequestWithBody.mockReturnValue(true);
 
     currentPort = getNextPort();
 

@@ -473,6 +473,49 @@ describe('ConversationClient', () => {
 
       expect(result).toEqual([]);
     });
+
+    // The Conversations v2 spec marks `name` optional and nullable; one nameless
+    // participant mustn't fail the whole list.
+    it.each([
+      ['absent', {}],
+      ['null', { name: null }],
+    ])('should keep a participant whose name is %s', async (_label, nameField) => {
+      mockAdapter.onGet('/v2/Conversations/CH123/Participants').reply(200, {
+        participants: [
+          { id: 'part_1', conversationId: 'CH123', accountId: 'AC1', name: 'Dana', type: 'CUSTOMER' },
+          { id: 'part_2', conversationId: 'CH123', accountId: 'AC1', type: 'AI_AGENT', ...nameField },
+        ],
+      });
+
+      const result = await conversationClient.listParticipants('CH123');
+
+      expect(result.map(p => p.id)).toEqual(['part_1', 'part_2']);
+      expect(result[1]?.name ?? undefined).toBeUndefined();
+    });
+
+    it('should keep a participant with a VIDEO address', async () => {
+      mockAdapter.onGet('/v2/Conversations/CH123/Participants').reply(200, {
+        participants: [
+          {
+            id: 'part_1',
+            conversationId: 'CH123',
+            accountId: 'AC1',
+            type: 'CUSTOMER',
+            addresses: [{ channel: 'VIDEO', address: 'room-1' }],
+          },
+        ],
+      });
+
+      const result = await conversationClient.listParticipants('CH123');
+
+      expect(result[0]?.addresses[0]?.channel).toBe('VIDEO');
+    });
+
+    it('should throw rather than return an empty list when the request fails', async () => {
+      mockAdapter.onGet('/v2/Conversations/CH123/Participants').reply(503, { code: 20503 });
+
+      await expect(conversationClient.listParticipants('CH123')).rejects.toThrow('Failed to list participants');
+    });
   });
 
   describe('createAction()', () => {

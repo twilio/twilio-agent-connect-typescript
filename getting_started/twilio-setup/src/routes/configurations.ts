@@ -85,7 +85,6 @@ export function configurationRoutes(app: FastifyInstance): void {
         },
         VOICE: {
           statusTimeouts: { inactive: 5, closed: 30 },
-          captureRules: [{ from: '*', to: twilioPhone, metadata: { callType: 'PSTN' } }],
         },
       },
       statusCallbacks: [{ url: `https://${fields.ngrok_domain}/webhook`, method: 'POST' }],

@@ -241,8 +241,7 @@ export abstract class MessagingChannel extends BaseChannel {
    * it a template method would break subclasses defined outside this package.
    */
   protected trackResponseSent(conversationId: ConversationId): void {
-    trackEvent('Response Sent', {
-      account_sid: this.config.accountSid,
+    trackEvent('Response Sent', this.config, {
       channel: this.channelType,
       conversation_id: conversationId,
       response_type: 'full',
@@ -788,8 +787,7 @@ export abstract class MessagingChannel extends BaseChannel {
       });
     }
 
-    trackEvent('Message Received', {
-      account_sid: this.config.accountSid,
+    trackEvent('Message Received', this.config, {
       channel: this.channelType,
       conversation_id: conversationId,
     });
@@ -1153,16 +1151,6 @@ export abstract class MessagingChannel extends BaseChannel {
     return this.agentAddressFor(session);
   }
 
-  /**
-   * The agent address of a v1-bridged conversation, read from the v1
-   * conversation's participants.
-   *
-   * The v1 bridge sends a conversation's first inbound message with no
-   * recipients. The customer's v1 participant still records the Twilio number
-   * they texted, as `messaging_binding.proxy_address`. Returns undefined when
-   * the conversation isn't bridged or the number can't be read, leaving the
-   * caller's fallback in place.
-   */
   private isV1BridgedConversation(channelId: string | undefined): channelId is string {
     return (
       this.tac.getConversationsV1BridgeServiceId() !== undefined &&
@@ -1188,9 +1176,14 @@ export abstract class MessagingChannel extends BaseChannel {
   }
 
   /**
-   * The address the customer messaged on a bridged conversation, read from
-   * the v1 conversation's participants. `undefined` when it can't be read, so
-   * the caller falls back as it would without the bridge.
+   * The address the customer messaged on a v1-bridged conversation, read from
+   * the v1 conversation's participants.
+   *
+   * The v1 bridge sends a conversation's first inbound message with no
+   * recipients. The customer's v1 participant still records the Twilio number
+   * they messaged, as `messaging_binding.proxy_address`. Returns `undefined`
+   * when the conversation isn't bridged or the number can't be read, leaving
+   * the caller's fallback in place.
    */
   private async v1BridgeProxyAddress(
     conversationId: ConversationId,
@@ -1250,7 +1243,7 @@ export abstract class MessagingChannel extends BaseChannel {
       agentAddress,
     ];
     const options: { name?: string; profileId?: string } = {};
-    if (agent.name !== undefined) options.name = agent.name;
+    if (agent.name !== null && agent.name !== undefined) options.name = agent.name;
     if (agent.profileId) options.profileId = agent.profileId;
 
     try {
@@ -1367,7 +1360,9 @@ export abstract class MessagingChannel extends BaseChannel {
   ): Promise<ConversationParticipant | undefined> {
     const effectiveProfileId = profileId !== undefined ? profileId : participant.profileId;
     const updateOptions: { name?: string; profileId?: string } = {};
-    if (participant.name !== undefined) updateOptions.name = participant.name;
+    if (participant.name !== null && participant.name !== undefined) {
+      updateOptions.name = participant.name;
+    }
     if (effectiveProfileId !== null && effectiveProfileId !== undefined) {
       updateOptions.profileId = effectiveProfileId;
     }

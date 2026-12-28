@@ -17,6 +17,7 @@ import {
   InterruptMessage,
   ProfileId,
   PromptMessage,
+  SetupMessage,
   TextTokenMessage,
   TwilioProviderCallbackResponse,
   TwiMLRequest,
@@ -30,7 +31,7 @@ import type { InitiateVoiceConversationResult } from '../../../types/conversatio
 import { maskAddress, redactTwimlParameters } from '../../../util/log-redaction';
 import { errorLogFields } from '../../../util/error-log-fields';
 import type { VoiceChannel } from '../channel';
-import { VoiceProvider } from '../provider';
+import { VoiceProvider, isUnconfiguredDialedNumber } from '../provider';
 import { trackEvent } from '../../../lib/analytics';
 import { filterUnsetValues } from '../twiml';
 import type { ConversationRelayProviderConfig } from './config';
@@ -131,6 +132,55 @@ export class ConversationRelayProvider extends VoiceProvider {
   }
 
   /**
+   * Whether TAC placed this call.
+   *
+   * TAC places outbound calls through the REST API, which Twilio reports as
+   * `outbound-api`. Every other direction is treated as inbound.
+   */
+  private static isOutbound(setup: SetupMessage): boolean {
+    return setup.direction === 'outbound-api';
+  }
+
+  /**
+   * The customer's number for this call: the caller on inbound, the dialed
+   * number on outbound.
+   */
+  private static customerAddress(setup: SetupMessage): string {
+    return ConversationRelayProvider.isOutbound(setup) ? setup.to : setup.from;
+  }
+
+  /**
+   * TAC's own number for this call: the dialed number on inbound, the caller
+   * ID on outbound (the complement of {@link callerAddress}).
+   */
+  private static agentAddress(setup: SetupMessage): string {
+    return ConversationRelayProvider.isOutbound(setup) ? setup.from : setup.to;
+  }
+
+  /**
+   * The configured number the agent participant owns on this call.
+   *
+   * A phone number outside `phoneNumbers` gets none: guessing the default
+   * would misroute handoff. (`handleIncomingCall` rejects such calls; this is
+   * reached only when the host served its own TwiML.) A missing dialed number
+   * or a SIP/client URI is looked up on the default, since `phoneNumbers` says
+   * nothing about those. A conversation pre-created for a SIP/client call
+   * stores the URI as the agent's address, so the default finds no agent there.
+   */
+  private resolveAgentNumber(setup: SetupMessage): string | undefined {
+    const { phoneNumber, phoneNumbers } = this.tacConfig;
+    const dialed = ConversationRelayProvider.agentAddress(setup);
+    if (isUnconfiguredDialedNumber(dialed, phoneNumbers)) {
+      this.logger.warn(
+        { dialed: maskAddress(dialed) },
+        'Call to a number not in the configured phoneNumbers; agent left unresolved'
+      );
+      return undefined;
+    }
+    return dialed && phoneNumbers.includes(dialed) ? dialed : phoneNumber;
+  }
+
+  /**
    * Poll Conversation Orchestrator for the conversation ConversationRelay
    * created for `callSid`, then register the local session and WebSocket.
    * Runs in the background from `setup`, so those can exist before the
@@ -138,7 +188,7 @@ export class ConversationRelayProvider extends VoiceProvider {
    */
   private async initializeOrchestratedConversation(
     callSid: string,
-    callerAddress: string | null,
+    setup: SetupMessage,
     ws: WebSocket
   ): Promise<ConversationId> {
     const conversationClient = this.channel.getConversationClientInternal();
@@ -176,7 +226,7 @@ export class ConversationRelayProvider extends VoiceProvider {
     return this.registerOrchestratedConversation(
       conversations[0]!.id as ConversationId,
       callSid,
-      callerAddress,
+      setup,
       ws
     );
   }
@@ -188,7 +238,7 @@ export class ConversationRelayProvider extends VoiceProvider {
   private async registerOrchestratedConversation(
     conversationId: ConversationId,
     callSid: string,
-    callerAddress: string | null,
+    setup: SetupMessage,
     ws: WebSocket
   ): Promise<ConversationId> {
     const conversationClient = this.channel.getConversationClientInternal();
@@ -205,10 +255,15 @@ export class ConversationRelayProvider extends VoiceProvider {
     );
     const customerAddress =
       customerParticipant?.addresses?.find(a => a.channel === 'VOICE')?.address ??
-      callerAddress ??
-      undefined;
+      ConversationRelayProvider.customerAddress(setup);
     const profileId: ProfileId | undefined = customerParticipant?.profileId
       ? (customerParticipant.profileId as ProfileId)
+      : undefined;
+    // A HUMAN_AGENT added by a redirected or escalated call is not TAC and is
+    // not adopted here.
+    const agentNumber = this.resolveAgentNumber(setup);
+    const agentParticipant = agentNumber
+      ? this.channel.findVoiceAgentInternal(participants, agentNumber)
       : undefined;
 
     this.webSocketConnections.set(conversationId, ws);
@@ -221,6 +276,13 @@ export class ConversationRelayProvider extends VoiceProvider {
     if (customerAddress) {
       session.authorInfo = {
         address: customerAddress,
+      };
+    }
+
+    if (agentParticipant && agentNumber) {
+      session.aiAgentInfo = {
+        address: agentNumber,
+        participantId: agentParticipant.id,
       };
     }
 
@@ -238,7 +300,7 @@ export class ConversationRelayProvider extends VoiceProvider {
   public override handleWebSocket(ws: WebSocket): void {
     let conversationId: ConversationId | null = null;
     let callSid: string | null = null;
-    let callerAddress: string | null = null;
+    let setupMessage: SetupMessage | null = null;
     // From the `tacConversationId` parameter; kept so a retry registers the
     // same conversation instead of polling for it.
     let preCreatedId: ConversationId | null = null;
@@ -247,10 +309,10 @@ export class ConversationRelayProvider extends VoiceProvider {
     // by the first message that needs a conversation or by the close handler.
     let initPromise: Promise<ConversationId> | null = null;
 
-    const startOrchestratedInit = (sid: string): Promise<ConversationId> =>
+    const startOrchestratedInit = (sid: string, setup: SetupMessage): Promise<ConversationId> =>
       preCreatedId
-        ? this.registerOrchestratedConversation(preCreatedId, sid, callerAddress, ws)
-        : this.initializeOrchestratedConversation(sid, callerAddress, ws);
+        ? this.registerOrchestratedConversation(preCreatedId, sid, setup, ws)
+        : this.initializeOrchestratedConversation(sid, setup, ws);
 
     /**
      * Resolve this connection's conversation, creating it on first use.
@@ -267,7 +329,8 @@ export class ConversationRelayProvider extends VoiceProvider {
         return conversationId;
       }
       const sid = callSid;
-      if (!sid) {
+      const setup = setupMessage;
+      if (!sid || !setup) {
         return null;
       }
 
@@ -296,8 +359,9 @@ export class ConversationRelayProvider extends VoiceProvider {
           // Relay-only: conversationId === callSid.
           session.callSid = sid;
 
-          if (callerAddress) {
-            session.authorInfo = { address: callerAddress };
+          const customer = ConversationRelayProvider.customerAddress(setup);
+          if (customer) {
+            session.authorInfo = { address: customer };
           }
 
           const voiceCallbacks = this.channel.getVoiceCallbacks();
@@ -309,7 +373,7 @@ export class ConversationRelayProvider extends VoiceProvider {
           // Stays visible to the close handler while awaited, so a
           // hangup mid-lookup still cleans up; cleared after so a
           // retry starts fresh and `close` uses conversationId.
-          initPromise ??= startOrchestratedInit(sid);
+          initPromise ??= startOrchestratedInit(sid, setup);
           try {
             conversationId = await initPromise;
           } finally {
@@ -325,8 +389,7 @@ export class ConversationRelayProvider extends VoiceProvider {
           'Conversation initialization succeeded'
         );
 
-        trackEvent('Conversation Initialized', {
-          account_sid: this.tacConfig.accountSid,
+        trackEvent('Conversation Initialized', this.tacConfig, {
           channel: 'voice',
           conversation_id: conversationId,
           provider: this.providerId,
@@ -369,11 +432,7 @@ export class ConversationRelayProvider extends VoiceProvider {
           switch (message.type) {
             case 'setup':
               callSid = message.callSid;
-              // The remote party: on an outbound call (`outbound-api` or `outbound-dial`)
-              // `from` is TAC's own number.
-              callerAddress = message.direction.toLowerCase().startsWith('outbound')
-                ? message.to
-                : message.from;
+              setupMessage = message;
 
               // Start initialization now so it overlaps the wait for the
               // caller's first utterance instead of delaying it. A pre-created
@@ -387,7 +446,7 @@ export class ConversationRelayProvider extends VoiceProvider {
                 const param = message.customParameters?.[PRECREATED_CONVERSATION_PARAMETER];
                 preCreatedId =
                   typeof param === 'string' && param.length > 0 ? (param as ConversationId) : null;
-                initPromise = startOrchestratedInit(callSid);
+                initPromise = startOrchestratedInit(callSid, message);
                 // Marks it handled; whoever claims it still sees the rejection.
                 void initPromise.catch(() => undefined);
               }
@@ -598,8 +657,7 @@ export class ConversationRelayProvider extends VoiceProvider {
       });
     }
 
-    trackEvent('Voice Interrupt', {
-      account_sid: this.tacConfig.accountSid,
+    trackEvent('Voice Interrupt', this.tacConfig, {
       channel: 'voice',
       conversation_id: conversationId,
       ...(durationUntilInterruptMs !== undefined && {
@@ -680,8 +738,7 @@ export class ConversationRelayProvider extends VoiceProvider {
         }
       }
 
-      trackEvent('Websocket Disconnected', {
-        account_sid: this.tacConfig.accountSid,
+      trackEvent('Websocket Disconnected', this.tacConfig, {
         channel: 'voice',
         conversation_id: conversationId,
         provider: this.providerId,
@@ -1338,9 +1395,8 @@ export class ConversationRelayProvider extends VoiceProvider {
     if (languages && languages.length > 0) {
       for (const lang of languages) {
         // Filter out undefined values to satisfy exactOptionalPropertyTypes
-        // Type assertion is safe here because we've already validated with Zod
         const filteredLang = filterUnsetValues(lang);
-        relay.language(filteredLang as Parameters<typeof relay.language>[0]);
+        relay.language(filteredLang);
       }
     }
 

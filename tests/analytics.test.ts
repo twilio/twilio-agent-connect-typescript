@@ -17,6 +17,11 @@ import { SMSChannel, VoiceChannel, WhatsAppChannel } from '@twilio/tac-core';
 import type { ConversationParticipant, ConversationSession, TAC } from '@twilio/tac-core';
 import { createTestTAC } from './helpers/tac';
 
+const configFor = (accountSid: string, multiTenant = false) => ({
+  accountSid,
+  accountSidInCallbackUrls: multiTenant,
+});
+
 describe('analytics', () => {
   beforeEach(() => {
     _resetAnalytics();
@@ -31,8 +36,7 @@ describe('analytics', () => {
   });
 
   it('tracks an event with correct shape', () => {
-    trackEvent('Websocket Connected', {
-      account_sid: 'AC123',
+    trackEvent('Websocket Connected', configFor('AC123'), {
       channel: 'voice',
       conversation_id: 'conv-1',
     });
@@ -41,9 +45,10 @@ describe('analytics', () => {
       anonymousId: 'AC123',
       event: 'Websocket Connected',
       properties: {
-        account_sid: 'AC123',
         channel: 'voice',
         conversation_id: 'conv-1',
+        account_sid: 'AC123',
+        multi_tenant_enabled: false,
         sdk_version: expect.any(String),
         sdk_package: 'twilio-agent-connect-typescript',
       },
@@ -51,8 +56,7 @@ describe('analytics', () => {
   });
 
   it('omits properties the caller does not supply', () => {
-    trackEvent('Websocket Connected', {
-      account_sid: 'AC123',
+    trackEvent('Websocket Connected', configFor('AC123'), {
       channel: 'voice',
     });
 
@@ -60,8 +64,9 @@ describe('analytics', () => {
       anonymousId: 'AC123',
       event: 'Websocket Connected',
       properties: {
-        account_sid: 'AC123',
         channel: 'voice',
+        account_sid: 'AC123',
+        multi_tenant_enabled: false,
         sdk_version: expect.any(String),
         sdk_package: 'twilio-agent-connect-typescript',
       },
@@ -69,8 +74,7 @@ describe('analytics', () => {
   });
 
   it('uses account_sid as anonymousId', () => {
-    trackEvent('Conversation Started', {
-      account_sid: 'AC456',
+    trackEvent('Conversation Started', configFor('AC456'), {
       channel: 'sms',
       conversation_id: 'conv-2',
     });
@@ -82,8 +86,7 @@ describe('analytics', () => {
     process.env.TAC_ANALYTICS_DISABLED = 'true';
     _resetAnalytics();
 
-    trackEvent('Websocket Connected', {
-      account_sid: 'AC123',
+    trackEvent('Websocket Connected', configFor('AC123'), {
       channel: 'voice',
       conversation_id: 'conv-1',
     });
@@ -92,8 +95,7 @@ describe('analytics', () => {
   });
 
   it('shutdownAnalytics calls closeAndFlush', async () => {
-    trackEvent('Websocket Connected', {
-      account_sid: 'AC123',
+    trackEvent('Websocket Connected', configFor('AC123'), {
       channel: 'voice',
       conversation_id: 'conv-1',
     });
@@ -114,26 +116,51 @@ describe('analytics', () => {
     });
 
     expect(() =>
-      trackEvent('Websocket Connected', {
-        account_sid: 'AC123',
+      trackEvent('Websocket Connected', configFor('AC123'), {
         channel: 'voice',
         conversation_id: 'conv-1',
       })
     ).not.toThrow();
   });
 
-  it('requires account_sid in properties at compile time', () => {
-    trackEvent('Conversation Started', {
-      account_sid: 'AC789',
-      channel: 'sms',
-      conversation_id: 'conv-3',
+  it.each([false, true])('reports multi_tenant_enabled=%s from the config', multiTenant => {
+    trackEvent('Message Received', configFor('AC123', multiTenant), { channel: 'sms' });
+
+    expect(mockTrack.mock.calls[0]![0].properties.multi_tenant_enabled).toBe(multiTenant);
+  });
+
+  it('does not let a caller override the SDK-owned properties', () => {
+    trackEvent('Message Received', configFor('AC123'), {
+      account_sid: 'ACspoofed',
+      multi_tenant_enabled: true,
+      sdk_version: '0.0.0',
+      sdk_package: 'spoofed',
     });
 
-    expect(mockTrack).toHaveBeenCalledWith(
-      expect.objectContaining({
-        properties: expect.objectContaining({ account_sid: 'AC789' }),
-      })
-    );
+    const call = mockTrack.mock.calls[0]![0];
+    expect(call.anonymousId).toBe('AC123');
+    expect(call.properties).toMatchObject({
+      account_sid: 'AC123',
+      multi_tenant_enabled: false,
+      sdk_package: 'twilio-agent-connect-typescript',
+    });
+    expect(call.properties.sdk_version).not.toBe('0.0.0');
+  });
+
+  it('sends no credentials from the config', () => {
+    const config = {
+      ...configFor('AC123', true),
+      authToken: 'test-auth-token',
+      apiKey: 'SKtest123',
+      apiSecret: 'test-api-secret',
+    };
+
+    trackEvent('Message Received', config, { channel: 'sms', conversation_id: 'conv-1' });
+
+    const sent = JSON.stringify(mockTrack.mock.calls[0]![0]);
+    for (const secret of [config.authToken, config.apiKey, config.apiSecret]) {
+      expect(sent).not.toContain(secret);
+    }
   });
 });
 
@@ -247,6 +274,17 @@ describe('messaging analytics', () => {
       expect(only('Response Sent').properties.channel).toBe('sms');
       // The session already carries both participants: no lookup.
       expect(lookup).not.toHaveBeenCalled();
+    });
+
+    it.each([false, true])('carries multi_tenant_enabled=%s from its TAC', async multiTenant => {
+      if (multiTenant) tac.enableAccountSidInCallbackUrls();
+      const channel = new SMSChannel(tac);
+      vi.spyOn(tac.getConversationClient()!, 'createAction').mockResolvedValue(undefined as never);
+      stubListParticipants([]);
+
+      await channel.sendResponse(session(), 'hello');
+
+      expect(only('Response Sent').properties.multi_tenant_enabled).toBe(multiTenant);
     });
 
     it('is not reported when the send fails', async () => {

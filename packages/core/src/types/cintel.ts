@@ -8,11 +8,13 @@ import { z } from 'zod';
  */
 
 /**
- * Participant in operator execution (e.g., CUSTOMER, AGENT)
+ * Participant in operator execution (e.g., CUSTOMER, AGENT).
+ *
+ * `profileId` is `null` for a participant without a Memory profile (agents, typically).
  */
 export const CintelParticipantSchema = z.object({
   type: z.string(),
-  profileId: z.string().optional(),
+  profileId: z.string().nullish(),
   mediaParticipantId: z.string().optional(),
 });
 

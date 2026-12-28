@@ -5,6 +5,7 @@ import type {
   CallEventKind,
   ConversationId,
   InitiateVoiceConversationOptions,
+  InitiateVoiceConversationOptionsOpenAIRealtime,
   MemoryMode,
   TwilioProviderCallbackResponse,
   VoiceTwiMLOptions,
@@ -14,6 +15,25 @@ import type { InitiateVoiceConversationResult } from '../../types/conversation';
 import type { BaseChannelOptions } from '../base';
 import type { VoiceChannel } from './channel';
 import { resolveOutboundSender } from '../../util/outbound-sender';
+
+// SIP and Twilio Client calls address the agent with a URI, not a phone
+// number, so `phoneNumbers` can't vouch for them either way.
+const NON_PHONE_ADDRESS_PREFIXES = ['sip:', 'client:'];
+
+/**
+ * Whether `dialed` is a phone number outside the configured `phoneNumbers`.
+ *
+ * @internal
+ */
+export function isUnconfiguredDialedNumber(
+  dialed: string | undefined,
+  phoneNumbers: readonly string[]
+): boolean {
+  if (!dialed) return false;
+  const lower = dialed.toLowerCase();
+  if (NON_PHONE_ADDRESS_PREFIXES.some(prefix => lower.startsWith(prefix))) return false;
+  return !phoneNumbers.includes(dialed);
+}
 
 /**
  * Base class for a {@link VoiceChannel}'s real-time media provider.
@@ -123,7 +143,7 @@ export class VoiceProvider {
   /** Place an outbound call. Default: not supported. */
   // eslint-disable-next-line @typescript-eslint/require-await -- Default rejects without awaiting, but stays `async` so callers always get a Promise
   public async initiateOutboundConversation(
-    _options: InitiateVoiceConversationOptions
+    _options: InitiateVoiceConversationOptions | InitiateVoiceConversationOptionsOpenAIRealtime
   ): Promise<InitiateVoiceConversationResult> {
     throw new Error(`${this.constructor.name} does not support outbound calls.`);
   }

@@ -8,8 +8,10 @@ import {
   Communication,
   TACMemoryResponse,
   MemoryCommunication,
+  MemoryRetrievalResponseSchema,
 } from '@twilio/tac-core';
 import { createTestTAC, createTestTACWithMemory } from './helpers/tac';
+import MockAdapter from 'axios-mock-adapter';
 
 describe('Memory Functionality', () => {
   const getTestConfigWithoutMemory = () => ({
@@ -341,6 +343,49 @@ describe('Memory Functionality', () => {
       expect(result.communications).toHaveLength(1);
     });
 
+    it.each([
+      ['the Recall request fails', 500, { message: 'Internal error' }],
+      ['the Recall response is not JSON', 200, 'not json'],
+      ['the Recall response is not an object', 200, ['not', 'an', 'object']],
+    ])('should fallback to Conversations API when %s', async (_name, status, body) => {
+      const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
+      const memoryClient = tac.getMemoryClient()!;
+      vi.spyOn(memoryClient, 'getProfile').mockResolvedValue(stubProfile);
+      const mockAdapter = new MockAdapter((memoryClient as any).axiosInstance);
+      mockAdapter.onPost(/\/Recall$/).reply(status, body);
+
+      const mockCommunications: Communication[] = [
+        {
+          id: 'comm_fallback',
+          conversationId: 'conv_test_123',
+          accountId: 'ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+          author: { address: '+15555550100', channel: 'SMS', participantId: 'part_123' },
+          content: { type: 'TEXT', text: 'Hello' },
+          recipients: [],
+        },
+      ];
+      const listCommunications = vi
+        .spyOn(tac.getConversationClient(), 'listCommunications')
+        .mockResolvedValue(mockCommunications);
+
+      const session: ConversationSession = {
+        conversationId: 'conv_test_123',
+        profileId: 'mem_profile_existing',
+        channel: 'sms',
+        startedAt: new Date(),
+      };
+
+      try {
+        const result = await tac.retrieveMemory(session, 'test query');
+
+        expect(listCommunications).toHaveBeenCalledWith('conv_test_123');
+        expect(result.hasMemoryFeatures).toBe(false);
+        expect(result.communications.map(c => c.id)).toEqual(['comm_fallback']);
+      } finally {
+        mockAdapter.restore();
+      }
+    });
+
     it('should fallback to Conversations API on profile lookup errors', async () => {
 
       const tac = await createTestTACWithMemory(getTestConfigWithoutMemory());
@@ -556,6 +601,81 @@ describe('Memory Functionality', () => {
   });
 
   describe('TACCommunication conversion', () => {
+    it('should keep a Recall response whose participants are UNKNOWN and lack timestamps', () => {
+      const unknown = (id: string) => ({
+        id,
+        name: 'Chat customer',
+        type: 'UNKNOWN',
+        address: 'chat:visitor',
+        channel: 'CHAT',
+      });
+      const recall = MemoryRetrievalResponseSchema.parse({
+        observations: [
+          {
+            id: 'mem_observation_1',
+            content: 'Prefers email',
+            source: 'conversational-intelligence',
+            createdAt: '2025-01-15T10:30:45Z',
+          },
+        ],
+        summaries: [
+          {
+            id: 'mem_summary_1',
+            content: 'Asked about billing',
+            createdAt: '2025-01-15T10:30:45Z',
+          },
+        ],
+        communications: [
+          {
+            id: 'conv_communication_1',
+            author: unknown('author_1'),
+            content: { text: 'Hi' },
+            recipients: [unknown('recipient_1')],
+          },
+          {
+            id: 'conv_communication_2',
+            author: { ...unknown('author_1'), type: null },
+            content: { text: 'Still there?' },
+            recipients: [],
+            createdAt: null,
+            updatedAt: null,
+          },
+        ],
+      });
+
+      const response = new TACMemoryResponse(recall);
+
+      expect(response.observations.map(o => o.id)).toEqual(['mem_observation_1']);
+      expect(response.summaries.map(s => s.id)).toEqual(['mem_summary_1']);
+      expect(response.communications.map(c => c.id)).toEqual([
+        'conv_communication_1',
+        'conv_communication_2',
+      ]);
+      expect(response.communications[0].author.type).toBe('UNKNOWN');
+      expect(response.communications[0].recipients[0].type).toBe('UNKNOWN');
+      expect(response.communications[1].createdAt).toBeNull();
+      expect(response.communications[1].author.type).toBeNull();
+    });
+
+    it('should accept null timestamps on Conversation Orchestrator fallback communications', () => {
+      const response = new TACMemoryResponse([
+        {
+          id: 'comm_null_ts',
+          conversationId: 'CONV123',
+          accountId: 'AC456',
+          author: { address: '+15551234567', channel: 'SMS', participantId: 'part_customer' },
+          content: { type: 'TEXT', text: 'Hello' },
+          recipients: [],
+          createdAt: null,
+          updatedAt: null,
+        },
+      ]);
+
+      expect(response.communications).toHaveLength(1);
+      expect(response.communications[0].createdAt).toBeNull();
+      expect(response.communications[0].updatedAt).toBeNull();
+    });
+
     it('should populate Memory-only fields from Memory communication', () => {
       const memoryCommunications: MemoryCommunication[] = [
         {
