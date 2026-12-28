@@ -40,6 +40,8 @@ export abstract class BaseClient {
       baseURL: baseUrl,
       timeout: 30000,
       maxRedirects: 5,
+      // Send arrays as repeated parameters (status=A&status=B), as Twilio's API spec declares them
+      paramsSerializer: { indexes: null },
       headers: {
         'User-Agent': buildUserAgent(),
         Authorization: authHeader,
@@ -106,7 +108,7 @@ export abstract class BaseClient {
     url: string,
     method: string,
     data?: unknown,
-    params?: Record<string, string>,
+    params?: Record<string, string | string[]>,
     signal?: AbortSignal
   ): Promise<TResponse> {
     const response = await this.axiosInstance.request<TResponse>({

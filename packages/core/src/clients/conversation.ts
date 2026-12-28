@@ -306,12 +306,12 @@ export class ConversationClient extends BaseClient {
   }): Promise<ConversationResponse[]> {
     const url = `/v2/Conversations`;
 
-    const params: Record<string, string> = {};
+    const params: Record<string, string | string[]> = {};
     if (filters?.channelId) {
       params.channelId = filters.channelId;
     }
     if (filters?.status && filters.status.length > 0) {
-      params.status = filters.status.join(',');
+      params.status = filters.status;
     }
 
     try {

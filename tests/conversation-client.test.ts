@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { TACConfig, Communication } from '@twilio/tac-core';
 import { ConversationClient } from '../packages/core/src/clients/conversation';
+import axios from 'axios';
 import MockAdapter from 'axios-mock-adapter';
 
 describe('ConversationClient', () => {
@@ -416,12 +417,22 @@ describe('ConversationClient', () => {
       };
 
       mockAdapter
-        .onGet('/v2/Conversations', { params: { status: 'ACTIVE' } })
+        .onGet('/v2/Conversations', { params: { status: ['ACTIVE'] } })
         .reply(200, mockResponse);
 
       const result = await conversationClient.listConversations({ status: ['ACTIVE'] });
 
       expect(result.length).toBe(1);
+    });
+
+    it('should send several statuses as repeated query parameters', async () => {
+      mockAdapter.onGet('/v2/Conversations').reply(200, { conversations: [] });
+
+      await conversationClient.listConversations({ status: ['ACTIVE', 'CLOSED'] });
+
+      expect(axios.getUri(mockAdapter.history.get[0])).toMatch(
+        /\/v2\/Conversations\?status=ACTIVE&status=CLOSED$/
+      );
     });
   });
 
